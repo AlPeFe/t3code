@@ -22,6 +22,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import {
+  SHELL_EVENT_BATCH_SIZE,
   applyShellStreamWireOptions,
   bufferShellLiveStream,
   coalesceShellApplicationEvents,
@@ -150,6 +151,21 @@ describe("subagent shell events", () => {
     expect(subagents.has("new-child")).toBe(true);
   });
 });
+
+it.effect("splits a replay across partially filled shell batches without losing the tail", () =>
+  Effect.gen(function* () {
+    const events = Array.from({ length: SHELL_EVENT_BATCH_SIZE + 1 }, (_, sequence) => ({
+      sequence,
+      event: { threadId: ThreadId.make("thread") },
+    }));
+    const groups = yield* Stream.fromArrays(events.slice(0, 2), events.slice(2)).pipe(
+      groupShellEvents,
+      Stream.runCollect,
+    );
+    expect(groups.map((group) => group.length)).toEqual([SHELL_EVENT_BATCH_SIZE, 1]);
+    expect(groups.flat()).toEqual(events);
+  }),
+);
 
 it.effect("holds work steps for the next second, but never status changes or their order", () =>
   Effect.gen(function* () {

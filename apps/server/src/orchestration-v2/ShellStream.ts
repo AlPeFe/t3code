@@ -793,11 +793,14 @@ export const groupShellEvents = <E, R>(
         | Fiber.Fiber<Exit.Exit<Arr.NonEmptyReadonlyArray<ShellApplicationEvent>, E | Cause.Done>>
         | undefined;
       let ended: Cause.Cause<E | Cause.Done> | undefined;
-      const take = (): Arr.NonEmptyReadonlyArray<ReadonlyArray<ShellApplicationEvent>> => {
+      type Batches = Arr.NonEmptyArray<ReadonlyArray<ShellApplicationEvent>>;
+      const take = (batches?: Batches): Batches => {
         const events = group;
         group = [];
         dueAt = Number.POSITIVE_INFINITY;
-        return [events];
+        if (!batches) return [events];
+        batches.push(events);
+        return batches;
       };
       // Runs for every group of live events; the subscription's span covers it.
       return Effect.gen(function* () {
@@ -805,7 +808,7 @@ export const groupShellEvents = <E, R>(
           if (ended !== undefined)
             return group.length > 0 ? take() : yield* Effect.failCause(ended);
           const now = yield* Clock.currentTimeMillis;
-          if (group.length >= SHELL_EVENT_BATCH_SIZE || now >= dueAt) return take();
+          if (now >= dueAt) return take();
           pulling ??= yield* Effect.forkIn(Effect.exit(pull), scope);
           const pulled =
             group.length === 0
@@ -818,6 +821,7 @@ export const groupShellEvents = <E, R>(
             continue;
           }
           const pulledAt = yield* Clock.currentTimeMillis;
+          let full: Batches | undefined;
           for (const event of pulled.value.value) {
             group.push(event);
             dueAt = Math.min(
@@ -826,7 +830,9 @@ export const groupShellEvents = <E, R>(
                 ? (Math.floor(pulledAt / SHELL_WORK_STEP_WINDOW_MS) + 1) * SHELL_WORK_STEP_WINDOW_MS
                 : pulledAt + SHELL_EVENT_WINDOW_MS,
             );
+            if (group.length === SHELL_EVENT_BATCH_SIZE) full = take(full);
           }
+          if (full) return full;
         }
       });
     }),
