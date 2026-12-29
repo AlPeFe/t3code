@@ -419,7 +419,9 @@ import {
 } from "./preparingComposerImages";
 import { HELD_COMPOSER_SEND_BANNER_ID } from "./ComposerHeldSendBanner";
 import { ComposerControlsBar } from "./ComposerControlsBar";
+import { ComposerContextUsageChip, HarnessToolsPopover } from "./HarnessToolsPopover";
 import { composerCommandKeyHandler } from "./composerCommandKey";
+import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import { promptSuggestionToAccept, usePromptSuggestion } from "./usePromptSuggestion";
 import { useFreshSessionArmed } from "./freshSessionArms";
 
@@ -560,6 +562,7 @@ export interface ChatComposerProps {
   /** The Scroll to end button is showing just above the composer, where the level pill floats. */
   scrollToEndShown?: boolean;
   resumeCompactionTokens: number | null;
+  contextWindow?: ContextWindowSnapshot | null;
   keepFullHistory: boolean;
   onToggleKeepFullHistory: () => void;
   onUsageLimitsCommand?: (() => void) | undefined;
@@ -5087,6 +5090,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         }
       />
     ) : null;
+  const composerHarnessTools = !speechInput.freezesEditor ? (
+    <div className="flex shrink-0 items-center gap-0.5">
+      <HarnessToolsPopover
+        environmentId={environmentId}
+        threadId={activeThreadId}
+        projectId={props.activeProjectId}
+        routeKind={routeKind}
+        selectedInstanceId={selectedInstanceId}
+        selectedProvider={selectedProvider}
+        providers={providerStatuses}
+        canOperateThread={canOperateThread}
+        disabled={projectSelectionRequired}
+      />
+      {props.contextWindow ? <ComposerContextUsageChip usage={props.contextWindow} /> : null}
+    </div>
+  ) : null;
   // Resolved outside the footer's JSX: inline, the prompt becomes a dependency of the whole footer and every typed character rebuilds it.
   const alternateSendShortcutLabel = shortcutLabelForCommand(
     keybindings,
@@ -5570,7 +5589,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     "hidden sm:flex",
                 )}
               >
-                {composerAttachButton ? <div className="me-2">{composerAttachButton}</div> : null}
+                {composerAttachButton ? <div className="me-1">{composerAttachButton}</div> : null}
+                {composerHarnessTools ? <div className="me-1.5">{composerHarnessTools}</div> : null}
                 {keys.length > 0 ? (
                   <Button
                     type="button"
