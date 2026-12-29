@@ -2765,11 +2765,8 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
       yield* Effect.forEach(Array.from({ length: 100 }).keys(), (index) =>
         fileSystem.writeFileString(path.join(cwd, `new-${index}.txt`), `new file ${index}\n`),
       );
-      const crypto = yield* SecureRandom.SecureRandom;
-      yield* fileSystem.writeFile(
-        path.join(cwd, "large.bin"),
-        yield* crypto.randomBytes(64 * 1024),
-      );
+      // This blob compresses below the packing limit but takes 64 KiB to recompress.
+      yield* fileSystem.writeFile(path.join(cwd, "large.bin"), new Uint8Array(64 * 1024));
       yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
 
       // Small objects are published as one pack and the large one loose; none may be missing.

@@ -2602,19 +2602,26 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             fanouts,
             (fanout) =>
               Effect.map(fileSystem.readDirectory(path.join(privateObjects, fanout)), (names) =>
-                names.filter(isLooseObject).map((name) => ({ fanout, name })),
+                names.filter(isLooseObject).map((name) => fanout + name),
               ),
             { concurrency: 16 },
           )).flat();
           if (loose.length <= MAX_LOOSE_CHECKPOINT_OBJECTS) return new Set<string>();
-          const small = (yield* Effect.forEach(
-            loose,
-            ({ fanout, name }) =>
-              Effect.map(fileSystem.stat(path.join(privateObjects, fanout, name)), ({ size }) =>
-                Number(size) <= MAX_PACKED_CHECKPOINT_OBJECT_BYTES ? [`${fanout}${name}`] : [],
-              ),
-            { concurrency: 16 },
-          )).flat();
+          // Loose files are compressed. Packing pays for the full object, even for repetitive data.
+          const { stdout } = yield* execute({
+            operation,
+            cwd: input.cwd,
+            args: ["--no-replace-objects", "cat-file", "--batch-check=%(objectsize)", "--buffer"],
+            stdin: `${loose.join("\n")}\n`,
+            env: commitEnv,
+            maxOutputBytes: loose.length * 32,
+            outputMode: "error",
+          });
+          const sizes = stdout.trimEnd().split("\n");
+          if (sizes.length !== loose.length) return new Set<string>();
+          const small = loose.filter(
+            (_, i) => Number(sizes[i]) <= MAX_PACKED_CHECKPOINT_OBJECT_BYTES,
+          );
           if (small.length <= MAX_LOOSE_CHECKPOINT_OBJECTS) return new Set<string>();
           const packs = path.join(privateObjects, "pack");
           yield* fileSystem.makeDirectory(packs, { recursive: true });
