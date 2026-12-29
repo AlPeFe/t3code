@@ -1,8 +1,11 @@
 import type { SidebarActiveDensity, SidebarActiveSortOrder } from "@t3tools/contracts/settings";
 import { T, msg, part, plural, useGT, useMessages } from "gt-react";
 import {
+  AlarmClockIcon,
+  ArchiveIcon,
   ArrowUpDownIcon,
   CalendarIcon,
+  CheckCheckIcon,
   ClockIcon,
   GripVerticalIcon,
   Rows2Icon,
@@ -13,10 +16,12 @@ import { cn } from "~/lib/utils";
 import {
   Menu,
   MenuGroupLabel,
+  MenuItem,
   MenuPopup,
   MenuRadioGroup,
   MenuRadioItem,
   MenuRadioItemIndicator,
+  MenuSeparator,
   MenuTrigger,
 } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -33,8 +38,15 @@ export interface ActiveSessionsHeaderProps {
   readonly sortOrder: SidebarActiveSortOrder;
   readonly density: SidebarActiveDensity;
   readonly hasPinnedAbove?: boolean;
+  readonly settledCount: number;
+  readonly settledExpanded: boolean;
+  readonly snoozedCount: number;
+  readonly snoozedExpanded: boolean;
   readonly onSortOrderChange: (sortOrder: SidebarActiveSortOrder) => void;
   readonly onDensityChange: (density: SidebarActiveDensity) => void;
+  readonly onToggleSettled: () => void;
+  readonly onToggleSnoozed: () => void;
+  readonly onOpenArchived: () => void;
 }
 
 export function ActiveSessionsHeader({
@@ -43,8 +55,15 @@ export function ActiveSessionsHeader({
   sortOrder,
   density,
   hasPinnedAbove = false,
+  settledCount,
+  settledExpanded,
+  snoozedCount,
+  snoozedExpanded,
   onSortOrderChange,
   onDensityChange,
+  onToggleSettled,
+  onToggleSnoozed,
+  onOpenArchived,
 }: ActiveSessionsHeaderProps) {
   const gt = useGT();
   const m = useMessages();
@@ -182,6 +201,60 @@ export function ActiveSessionsHeader({
               <Rows2Icon aria-hidden className="size-3.5" />
             )}
           </SharedTooltipTrigger>
+
+          <Menu>
+            <SharedTooltipTrigger
+              render={
+                <MenuTrigger
+                  render={
+                    <button
+                      type="button"
+                      data-testid="active-sessions-archive-trigger"
+                      aria-label={gt`Archived and inactive threads`}
+                      className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 data-popup-open:bg-sidebar-row-hover data-popup-open:text-sidebar-foreground"
+                    />
+                  }
+                />
+              }
+              label={<T>Archived and inactive</T>}
+            >
+              <ArchiveIcon aria-hidden className="size-3.5" />
+            </SharedTooltipTrigger>
+            <MenuPopup side="bottom" align="end">
+              <MenuGroupLabel>
+                <T>Inactive &amp; archived</T>
+              </MenuGroupLabel>
+              <MenuItem onClick={onOpenArchived}>
+                <ArchiveIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+                <span className="min-w-0 flex-1 truncate">
+                  <T>Archived threads</T>
+                </span>
+              </MenuItem>
+              {settledCount > 0 || snoozedCount > 0 ? <MenuSeparator /> : null}
+              {settledCount > 0 ? (
+                <MenuItem onClick={onToggleSettled}>
+                  <CheckCheckIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 flex-1 truncate">
+                    {settledExpanded ? <T>Hide settled</T> : <T>Show settled</T>}
+                  </span>
+                  <span className="ml-2 text-2xs tabular-nums text-muted-foreground">
+                    {settledCount}
+                  </span>
+                </MenuItem>
+              ) : null}
+              {snoozedCount > 0 ? (
+                <MenuItem onClick={onToggleSnoozed}>
+                  <AlarmClockIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 flex-1 truncate">
+                    {snoozedExpanded ? <T>Hide snoozed</T> : <T>Show snoozed</T>}
+                  </span>
+                  <span className="ml-2 text-2xs tabular-nums text-muted-foreground">
+                    {snoozedCount}
+                  </span>
+                </MenuItem>
+              ) : null}
+            </MenuPopup>
+          </Menu>
         </div>
       </div>
     </li>

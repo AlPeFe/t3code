@@ -4469,8 +4469,38 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 sortOrder={activeSortOrder}
                                 density={activeDensity}
                                 hasPinnedAbove={pinnedThreads.length > 0}
+                                settledCount={settledCount}
+                                settledExpanded={settledShelfExpanded}
+                                snoozedCount={snoozedThreads.length}
+                                snoozedExpanded={snoozedShelfExpanded}
                                 onSortOrderChange={handleActiveSortOrderChange}
                                 onDensityChange={handleActiveDensityChange}
+                                onToggleSettled={() => {
+                                  const willExpand = !settledShelfExpanded;
+                                  toggleSettledShelf();
+                                  if (willExpand) {
+                                    requestAnimationFrame(() => {
+                                      document
+                                        .querySelector('[data-testid="sidebar-settled-header"]')
+                                        ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+                                    });
+                                  }
+                                }}
+                                onToggleSnoozed={() => {
+                                  const willExpand = !snoozedShelfExpanded;
+                                  toggleSnoozedShelf();
+                                  if (willExpand) {
+                                    requestAnimationFrame(() => {
+                                      document
+                                        .querySelector('[data-testid="sidebar-snoozed-header"]')
+                                        ?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+                                    });
+                                  }
+                                }}
+                                onOpenArchived={() => {
+                                  if (isMobile) setOpenMobile(false);
+                                  void router.navigate({ to: "/settings/archived" });
+                                }}
                               />,
                             );
                           }
