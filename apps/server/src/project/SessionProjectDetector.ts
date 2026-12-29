@@ -11,6 +11,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isWindowsAbsolutePath } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -26,24 +27,62 @@ import { discoverFolders } from "../workspace/WorkspaceFolders.ts";
 import { scratchFolderRoot } from "./ManagedProjectFolders.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
 
-const RECENT_RUNS_LIMIT = 6;
-const RECENT_TURN_ITEMS_LIMIT = 60;
+const RECENT_RUNS_LIMIT = 32;
+const RECENT_TURN_ITEMS_LIMIT = 500;
 const FILE_SEARCH_RESULTS_LIMIT = 10;
-const MAX_ACTIVITY_DIRECTORIES = 16;
-const MAX_CANDIDATE_DIRECTORIES = 24;
+const MAX_ACTIVITY_DIRECTORIES = 64;
+const MAX_CANDIDATE_DIRECTORIES = 48;
 const MAX_DETECTED_PROJECTS = 8;
+const MAX_GIT_ROOT_ASCENT_DEPTH = 6;
 const RESOLVE_CONCURRENCY = 4;
+const BACKFILL_STARTUP_DELAY = Duration.millis(1_500);
+const BACKFILL_MAX_THREADS = 60;
+const BACKFILL_CONCURRENCY = 2;
 
-const ACTIVE_CWD_SCORE = 100;
+const ACTIVE_CWD_SCORE = 60;
 const CHECKPOINT_SCOPE_BASE_SCORE = 60;
 const CHECKPOINT_SCOPE_INCREMENT = 10;
 const ASSIGNED_PROJECT_SCORE = 45;
 const NESTED_REPO_SCORE = 25;
 const TRACKED_FOLDER_SCORE = 15;
 const ACTIVITY_TOUCH_MULTIPLIER = 5;
-const ACTIVITY_SCORE_CAP = 80;
+const ACTIVITY_SCORE_CAP = 140;
 const GITHUB_PROVIDER_BONUS = 15;
 const REGISTERED_PROJECT_BONUS = 10;
+
+const IGNORED_SYSTEM_ROOTS = [
+  "/var",
+  "/usr",
+  "/etc",
+  "/proc",
+  "/sys",
+  "/dev",
+  "/opt",
+  "/run",
+  "/bin",
+  "/sbin",
+  "/lib",
+  "/lib64",
+] as const;
+
+const DYNAMIC_TOOL_PATH_KEYS = [
+  "Path",
+  "path",
+  "filePath",
+  "file_path",
+  "TargetFile",
+  "targetFile",
+  "DirectoryPath",
+  "directoryPath",
+  "SearchPath",
+  "searchPath",
+  "cwd",
+  "Cwd",
+  "workingDirectory",
+  "workspaceRoot",
+  "repoPath",
+  "root",
+] as const;
 
 export class SessionProjectDetectorError extends Schema.TaggedError<SessionProjectDetectorError>()(
   "SessionProjectDetectorError",
@@ -75,6 +114,7 @@ export class SessionProjectDetector extends Context.Service<
     readonly syncForThread: (
       input: DetectSessionProjectsInput,
     ) => Effect.Effect<ReadonlyArray<OrchestrationV2DetectedProject>, SessionProjectDetectorError>;
+    readonly backfillActiveThreads: () => Effect.Effect<void>;
   }
 >()("t3/project/SessionProjectDetector") {}
 
@@ -160,6 +200,20 @@ function looksLikeFilePath(candidate: string): boolean {
   return base.includes(".") && !base.startsWith(".");
 }
 
+function isIgnoredActivityDirectory(resolved: string, homeDir: string): boolean {
+  if (resolved === "/" || resolved === homeDir) return true;
+  for (const sysRoot of IGNORED_SYSTEM_ROOTS) {
+    if (resolved === sysRoot || resolved.startsWith(`${sysRoot}/`)) {
+      return true;
+    }
+  }
+  const normalizedHome = homeDir.replace(/[\\/]+$/, "");
+  if (normalizedHome.length > 0 && resolved.startsWith(`${normalizedHome}/.`)) {
+    return true;
+  }
+  return false;
+}
+
 export function extractActivityDirectoryPaths(input: {
   readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
   readonly baseCwd: string | null;
@@ -176,7 +230,7 @@ export function extractActivityDirectoryPaths(input: {
         : input.baseCwd
           ? input.path.resolve(input.baseCwd, dirPath)
           : null;
-    if (!resolved || resolved === "/" || resolved === input.homeDir) return;
+    if (!resolved || isIgnoredActivityDirectory(resolved, input.homeDir)) return;
     counts.set(resolved, (counts.get(resolved) ?? 0) + weight);
   };
 
@@ -191,6 +245,23 @@ export function extractActivityDirectoryPaths(input: {
           : null;
     if (!resolved) return;
     recordDir(input.path.dirname(resolved), weight);
+  };
+
+  const recordPathLike = (raw: string, weight = 1) => {
+    const target = sanitizeExtractedPath(raw);
+    if (!target) return;
+    if (looksLikeFilePath(target)) recordFile(target, weight);
+    else recordDir(target, weight);
+  };
+
+  const scanTextForAbsolutePaths = (text: string, weight = 1) => {
+    const snippet = text.slice(0, 2_000);
+    COMMAND_ABS_PATH_PATTERN.lastIndex = 0;
+    let absMatch = COMMAND_ABS_PATH_PATTERN.exec(snippet);
+    while (absMatch !== null) {
+      recordPathLike(absMatch[1] ?? "", weight);
+      absMatch = COMMAND_ABS_PATH_PATTERN.exec(snippet);
+    }
   };
 
   for (const item of recent) {
@@ -210,6 +281,24 @@ export function extractActivityDirectoryPaths(input: {
       continue;
     }
 
+    if (item.type === "dynamic_tool") {
+      if (item.input && typeof item.input === "object" && !Array.isArray(item.input)) {
+        const record = item.input as Record<string, unknown>;
+        for (const key of DYNAMIC_TOOL_PATH_KEYS) {
+          const value = record[key];
+          if (typeof value === "string") {
+            recordPathLike(value, 1);
+          }
+        }
+      } else if (typeof item.input === "string") {
+        scanTextForAbsolutePaths(item.input, 1);
+      }
+      if (typeof item.title === "string" && item.title.includes("/")) {
+        scanTextForAbsolutePaths(item.title, 1);
+      }
+      continue;
+    }
+
     if (item.type === "command_execution" && item.input.length > 0) {
       const command = item.input.slice(0, 2_000);
       for (const pattern of [COMMAND_CD_PATTERN, COMMAND_GIT_C_PATTERN]) {
@@ -221,16 +310,7 @@ export function extractActivityDirectoryPaths(input: {
           match = pattern.exec(command);
         }
       }
-      COMMAND_ABS_PATH_PATTERN.lastIndex = 0;
-      let absMatch = COMMAND_ABS_PATH_PATTERN.exec(command);
-      while (absMatch !== null) {
-        const target = sanitizeExtractedPath(absMatch[1] ?? "");
-        if (target) {
-          if (looksLikeFilePath(target)) recordFile(target, 1);
-          else recordDir(target, 1);
-        }
-        absMatch = COMMAND_ABS_PATH_PATTERN.exec(command);
-      }
+      scanTextForAbsolutePaths(command, 1);
     }
   }
 
@@ -446,7 +526,7 @@ const make = Effect.gen(function* () {
           ? []
           : (yield* projections.getThreadRecords(input.threadId, ["turnItems"], {
               turnItemRunIds: recentRunIds,
-              turnItemTypes: ["file_change", "command_execution", "file_search"],
+              turnItemTypes: ["file_change", "command_execution", "file_search", "dynamic_tool"],
             })).turnItems;
 
       const allProjects = yield* projectStore.listShells();
@@ -568,8 +648,64 @@ const make = Effect.gen(function* () {
         homeDir,
         path,
       });
+
+      // Collapse nested activity directories to their enclosing git repo or registered project root
+      // before bounding candidates so many subdirs in one repo cannot crowd out other repos.
+      const gitRootCache = new Map<string, string | null>();
+      const resolveEnclosingGitRoot = Effect.fn("SessionProjectDetector.resolveEnclosingGitRoot")(
+        function* (startDir: string) {
+          let current = path.resolve(startDir);
+          const visited: string[] = [];
+          for (let depth = 0; depth <= MAX_GIT_ROOT_ASCENT_DEPTH; depth++) {
+            if (gitRootCache.has(current)) {
+              const cached = gitRootCache.get(current) ?? null;
+              for (const entry of visited) gitRootCache.set(entry, cached);
+              return cached;
+            }
+            visited.push(current);
+            if (
+              isScratchWorkspace(current) ||
+              current === homeDir ||
+              current === path.dirname(current)
+            ) {
+              break;
+            }
+            const hasGit = yield* fileSystem
+              .exists(path.join(current, ".git"))
+              .pipe(Effect.orElseSucceed(() => false));
+            if (hasGit) {
+              for (const entry of visited) gitRootCache.set(entry, current);
+              return current;
+            }
+            const parent = path.dirname(current);
+            if (parent === current) break;
+            current = parent;
+          }
+          for (const entry of visited) gitRootCache.set(entry, null);
+          return null;
+        },
+      );
+
+      const collapsedActivityTouches = new Map<string, { touches: number; isGit: boolean }>();
       for (const [dir, touches] of activityDirs) {
-        addCandidateDir(dir, Math.min(ACTIVITY_SCORE_CAP, touches * ACTIVITY_TOUCH_MULTIPLIER));
+        const containingProject = findContainingProject(dir);
+        const gitRoot =
+          containingProject !== undefined ? null : yield* resolveEnclosingGitRoot(dir);
+        const targetDir = containingProject?.workspaceRoot ?? gitRoot ?? dir;
+        const existing = collapsedActivityTouches.get(targetDir);
+        if (existing) {
+          existing.touches += touches;
+          existing.isGit = existing.isGit || gitRoot !== null;
+        } else {
+          collapsedActivityTouches.set(targetDir, { touches, isGit: gitRoot !== null });
+        }
+      }
+      for (const [dir, meta] of collapsedActivityTouches) {
+        addCandidateDir(
+          dir,
+          Math.min(ACTIVITY_SCORE_CAP, meta.touches * ACTIVITY_TOUCH_MULTIPLIER),
+          meta.isGit,
+        );
       }
 
       const boundedDirs = [...candidateDirs.entries()]
@@ -691,7 +827,45 @@ const make = Effect.gen(function* () {
       ),
   );
 
-  return SessionProjectDetector.of({ detectForThread, syncForThread });
+  const backfillActiveThreads: SessionProjectDetector["Service"]["backfillActiveThreads"] =
+    Effect.fn("SessionProjectDetector.backfillActiveThreads")(function* () {
+      const entries = yield* projections.listActiveThreads().pipe(Effect.orElseSucceed(() => []));
+      const candidates = entries
+        .filter(
+          (entry) =>
+            entry.lineage.parentThreadId === null &&
+            !entry.lineage.sideChat &&
+            !entry.lineage.workflowStep &&
+            entry.settledAt === null &&
+            entry.settledOverride !== "settled",
+        )
+        .toSorted(
+          (left, right) =>
+            DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
+        )
+        .slice(0, BACKFILL_MAX_THREADS);
+
+      yield* Effect.forEach(
+        candidates,
+        (entry) => syncForThread({ threadId: entry.id }).pipe(Effect.ignore),
+        { concurrency: BACKFILL_CONCURRENCY, discard: true },
+      );
+    });
+
+  return SessionProjectDetector.of({ detectForThread, syncForThread, backfillActiveThreads });
 });
 
 export const layer = Layer.effect(SessionProjectDetector, make);
+
+export const layerWithStartupBackfill = Layer.effect(
+  SessionProjectDetector,
+  Effect.gen(function* () {
+    const detector = yield* make;
+    yield* Effect.sleep(BACKFILL_STARTUP_DELAY).pipe(
+      Effect.andThen(detector.backfillActiveThreads()),
+      Effect.ignore,
+      Effect.forkScoped,
+    );
+    return detector;
+  }),
+);

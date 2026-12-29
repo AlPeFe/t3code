@@ -731,7 +731,7 @@ const layerOrchestrationV2Runtime = RuntimeLayer.layerProduction.pipe(
   Layer.provide(
     RunFinalizationService.layerObserver.pipe(
       Layer.provide(
-        SessionProjectDetector.layer.pipe(
+        SessionProjectDetector.layerWithStartupBackfill.pipe(
           Layer.provide(
             Layer.mergeAll(
               ProjectionStoreV2.layer,

@@ -123,6 +123,23 @@ describe("SessionProjectDetector pure helpers", () => {
         type: "file_search",
         results: [{ fileName: "/repos/hermes/package.json" }],
       },
+      {
+        ...baseItem,
+        id: TurnItemId.make("item-4"),
+        ordinal: 4,
+        type: "dynamic_tool",
+        toolName: "Read",
+        title: "Read /repos/limes/src/Core/App.cs",
+        input: { Path: "/repos/limes/src/Core/App.cs" },
+      },
+      {
+        ...baseItem,
+        id: TurnItemId.make("item-5"),
+        ordinal: 5,
+        type: "dynamic_tool",
+        toolName: "Read",
+        input: { Path: "/home/tester/.t3/userdata/skills/foo.md" },
+      },
     ];
 
     const dirs = SessionProjectDetector.extractActivityDirectoryPaths({
@@ -146,6 +163,8 @@ describe("SessionProjectDetector pure helpers", () => {
     expect(dirs.has("/repos/hermes")).toBe(true);
     expect(dirs.has("/repos/shared-ui")).toBe(true);
     expect(dirs.has("/repos/t3code")).toBe(true);
+    expect(dirs.has("/repos/limes/src/Core")).toBe(true);
+    expect(dirs.has("/home/tester/.t3/userdata/skills")).toBe(false);
   });
 
   it("ranks primary project first, merges duplicates, and preserves +N extra projects", () => {
