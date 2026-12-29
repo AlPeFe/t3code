@@ -7,10 +7,14 @@ import {
   generateSpreadPinOrderKeys,
   pinOrderKeyBetween,
   planPinnedReorder,
+  resolveActiveThreadLastUsedTimestampMs,
   resolveSettledThreadTimestamp,
+  sortActiveThreadsByCreatedAt,
+  sortActiveThreadsByLastUsed,
   sortActiveThreadsByOrderKey,
   sortSettledThreads,
   sortThreads,
+  type ActiveThreadActivitySortInput,
   type SettledThreadTimestampInput,
   type ThreadSortInput,
 } from "./threadSort.ts";
@@ -235,5 +239,119 @@ describe("sortActiveThreadsByOrderKey", () => {
         movedD,
       ]).map((thread) => thread.id),
     ).toEqual(["b", "d", "c"]);
+  });
+});
+
+describe("sortActiveThreadsByLastUsed", () => {
+  const active = (input: {
+    id: string;
+    createdAt?: string;
+    updatedAt?: string;
+    latestUserMessageAt?: string | null;
+    latestRun?: ActiveThreadActivitySortInput["latestRun"];
+    environmentId?: string;
+  }): ActiveThreadActivitySortInput => ({
+    id: input.id,
+    createdAt: input.createdAt ?? "2026-03-09T09:00:00.000Z",
+    updatedAt: input.updatedAt ?? "2026-03-09T09:00:00.000Z",
+    latestUserMessageAt: input.latestUserMessageAt ?? null,
+    latestRun: input.latestRun ?? null,
+    environmentId: input.environmentId,
+  });
+
+  it("orders active threads by latest run or user message activity, falling back to updatedAt and createdAt", () => {
+    const runCompleted = active({
+      id: "run-completed",
+      createdAt: "2026-03-01T08:00:00.000Z",
+      latestUserMessageAt: "2026-03-09T10:00:00.000Z",
+      latestRun: {
+        runId: RunId.make("run-1"),
+        status: "completed",
+        assistantMessageId: null,
+        requestedAt: "2026-03-09T10:00:00.000Z",
+        startedAt: "2026-03-09T10:01:00.000Z",
+        completedAt: "2026-03-09T12:00:00.000Z",
+      },
+    });
+    const userMessage = active({
+      id: "user-message",
+      createdAt: "2026-03-05T08:00:00.000Z",
+      latestUserMessageAt: "2026-03-09T11:30:00.000Z",
+    });
+    const updatedOnly = active({
+      id: "updated-only",
+      createdAt: "2026-03-02T08:00:00.000Z",
+      updatedAt: "2026-03-09T11:00:00.000Z",
+    });
+    const createdFallback = active({
+      id: "created-fallback",
+      createdAt: "2026-03-09T10:30:00.000Z",
+      updatedAt: "invalid",
+    });
+
+    expect(
+      sortActiveThreadsByLastUsed([createdFallback, updatedOnly, userMessage, runCompleted]).map(
+        (thread) => thread.id,
+      ),
+    ).toEqual(["run-completed", "user-message", "updated-only", "created-fallback"]);
+    expect(resolveActiveThreadLastUsedTimestampMs(createdFallback)).toBe(
+      Date.parse("2026-03-09T10:30:00.000Z"),
+    );
+  });
+
+  it("breaks equal last-used timestamps deterministically by createdAt desc, id asc, environmentId asc", () => {
+    const t = "2026-03-09T12:00:00.000Z";
+    const sorted = sortActiveThreadsByLastUsed([
+      active({
+        id: "b",
+        environmentId: "env-2",
+        createdAt: "2026-03-09T09:00:00.000Z",
+        updatedAt: t,
+      }),
+      active({
+        id: "a",
+        environmentId: "env-2",
+        createdAt: "2026-03-09T09:00:00.000Z",
+        updatedAt: t,
+      }),
+      active({
+        id: "a",
+        environmentId: "env-1",
+        createdAt: "2026-03-09T09:00:00.000Z",
+        updatedAt: t,
+      }),
+      active({
+        id: "z",
+        environmentId: "env-1",
+        createdAt: "2026-03-09T10:00:00.000Z",
+        updatedAt: t,
+      }),
+    ]);
+
+    expect(sorted.map((thread) => `${thread.environmentId}:${thread.id}`)).toEqual([
+      "env-1:z",
+      "env-1:a",
+      "env-2:a",
+      "env-2:b",
+    ]);
+  });
+});
+
+describe("sortActiveThreadsByCreatedAt", () => {
+  it("orders active threads newest-created first regardless of later updates", () => {
+    const sorted = sortActiveThreadsByCreatedAt([
+      {
+        id: "older-active",
+        createdAt: "2026-03-08T10:00:00.000Z",
+        updatedAt: "2026-03-10T10:00:00.000Z",
+      },
+      {
+        id: "newer-quiet",
+        createdAt: "2026-03-09T10:00:00.000Z",
+        updatedAt: "2026-03-09T10:00:00.000Z",
+      },
+    ]);
+
+    expect(sorted.map((thread) => thread.id)).toEqual(["newer-quiet", "older-active"]);
   });
 });

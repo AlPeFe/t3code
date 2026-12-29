@@ -79,6 +79,90 @@ export function resolveThreadActivityTimestamp(
   return toSortableTimestamp(thread.updatedAt) === null ? null : thread.updatedAt;
 }
 
+export type ActiveThreadActivitySortInput = Pick<
+  EnvironmentThreadShell,
+  "createdAt" | "latestUserMessageAt" | "latestRun" | "updatedAt"
+> & {
+  readonly id: string;
+  readonly environmentId?: string | undefined;
+};
+
+export function resolveActiveThreadLastUsedTimestampMs(
+  thread: Pick<
+    EnvironmentThreadShell,
+    "createdAt" | "latestUserMessageAt" | "latestRun" | "updatedAt"
+  >,
+): number {
+  const activity = resolveThreadActivityTimestamp(thread);
+  if (activity !== null) {
+    const activityMs = toSortableTimestamp(activity);
+    if (activityMs !== null) return activityMs;
+  }
+  return toSortableTimestamp(thread.createdAt) ?? 0;
+}
+
+export function sortActiveThreadsByLastUsed<T extends ActiveThreadActivitySortInput>(
+  threads: readonly T[],
+): T[] {
+  const len = threads.length;
+  if (len < 2) return [...threads];
+  const decorated = new Array<{
+    readonly thread: T;
+    readonly lastUsedMs: number;
+    readonly createdAtMs: number;
+  }>(len);
+  for (let i = 0; i < len; i += 1) {
+    const thread = threads[i]!;
+    decorated[i] = {
+      thread,
+      lastUsedMs: resolveActiveThreadLastUsedTimestampMs(thread),
+      createdAtMs: toSortableTimestamp(thread.createdAt) ?? 0,
+    };
+  }
+  decorated.sort(
+    (left, right) =>
+      right.lastUsedMs - left.lastUsedMs ||
+      right.createdAtMs - left.createdAtMs ||
+      left.thread.id.localeCompare(right.thread.id) ||
+      (left.thread.environmentId ?? "").localeCompare(right.thread.environmentId ?? ""),
+  );
+  const result = new Array<T>(len);
+  for (let i = 0; i < len; i += 1) {
+    result[i] = decorated[i]!.thread;
+  }
+  return result;
+}
+
+export function sortActiveThreadsByCreatedAt<
+  T extends Pick<EnvironmentThreadShell, "createdAt" | "updatedAt"> & {
+    readonly id: string;
+    readonly environmentId?: string | undefined;
+  },
+>(threads: readonly T[]): T[] {
+  const len = threads.length;
+  if (len < 2) return [...threads];
+  const decorated = new Array<{ readonly thread: T; readonly createdAtMs: number }>(len);
+  for (let i = 0; i < len; i += 1) {
+    const thread = threads[i]!;
+    decorated[i] = {
+      thread,
+      createdAtMs:
+        toSortableTimestamp(thread.createdAt) ?? toSortableTimestamp(thread.updatedAt) ?? 0,
+    };
+  }
+  decorated.sort(
+    (left, right) =>
+      right.createdAtMs - left.createdAtMs ||
+      left.thread.id.localeCompare(right.thread.id) ||
+      (left.thread.environmentId ?? "").localeCompare(right.thread.environmentId ?? ""),
+  );
+  const result = new Array<T>(len);
+  for (let i = 0; i < len; i += 1) {
+    result[i] = decorated[i]!.thread;
+  }
+  return result;
+}
+
 export function sortSettledThreads<T extends SettledThreadTimestampInput & { readonly id: string }>(
   threads: readonly T[],
 ): T[] {
