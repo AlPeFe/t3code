@@ -145,7 +145,10 @@ import {
 import { useQuietThreadShell } from "../../state/entities";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 import { ProjectIdentityBadge } from "../ProjectIdentityBadge";
-import { resolveThreadProjectDisplay } from "@t3tools/client-runtime/state/session-project-display";
+import {
+  resolveThreadProjectDisplay,
+  type ThreadProjectDisplay,
+} from "@t3tools/client-runtime/state/session-project-display";
 import { ThreadSearchMatchExcerpt } from "../ThreadSearchMatch";
 import { makeWorkspaceFileDropHandlers } from "../chat/workspaceFileDrop";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
@@ -325,7 +328,7 @@ function SidebarThreadTooltip({
   thread,
   project,
   projectIconFallbacks,
-  projectDisplayName,
+  projectDisplay,
   environmentLabel,
   environmentMachine,
   providerEntry,
@@ -340,7 +343,7 @@ function SidebarThreadTooltip({
   thread: SidebarThreadSummary;
   project: ProjectFaviconProject | null;
   projectIconFallbacks: ReadonlyArray<ProjectFaviconProject>;
-  projectDisplayName: string | null;
+  projectDisplay: ThreadProjectDisplay;
   environmentLabel: string | null;
   environmentMachine: EnvironmentMachineKind;
   providerEntry: SidebarProviderEntry | null;
@@ -380,21 +383,23 @@ function SidebarThreadTooltip({
           ) : null
         }
       >
-        {projectDisplayName ? (
+        {projectDisplay.kind !== "none" ? (
           <div className="flex min-w-0 items-center gap-2">
-            {project ? (
+            {project &&
+            projectDisplay.kind === "project" &&
+            !projectDisplay.primary.isAutoDetected ? (
               <ProjectFavicon
                 project={project}
                 fallbackProjects={projectIconFallbacks}
                 className="size-3 shrink-0"
               />
             ) : null}
-            <div
-              className="min-w-0 truncate text-foreground/75"
-              dir={textDirection(projectDisplayName)}
-            >
-              {projectDisplayName}
-            </div>
+            <ProjectIdentityBadge
+              display={projectDisplay}
+              variant="sidebar"
+              interactivePreview={false}
+              className="text-foreground/75"
+            />
           </div>
         ) : null}
         {environmentLabel ? (
@@ -1163,12 +1168,17 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     : formatModelSlugName(thread.modelSelection.model);
 
   const projectIconFallbacks = props.projectIconFallbacks ?? [];
+  const projectDisplay = resolveThreadProjectDisplay({
+    thread,
+    project: props.project,
+    projectDisplayName: props.projectDisplayName,
+  });
   const detailsTooltip = (
     <SidebarThreadTooltip
       thread={checkoutThread}
       project={props.project}
       projectIconFallbacks={projectIconFallbacks}
-      projectDisplayName={props.projectDisplayName}
+      projectDisplay={projectDisplay}
       environmentLabel={props.environmentLabel}
       environmentMachine={props.environmentMachine}
       providerEntry={providerEntry}
@@ -1683,11 +1693,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       case "projectIcon":
         return projectFavicon;
       case "projectName": {
-        const projectDisplay = resolveThreadProjectDisplay({
-          thread,
-          project: props.project,
-          projectDisplayName: props.projectDisplayName,
-        });
         if (projectDisplay.kind === "none") return null;
         return (
           <ProjectIdentityBadge
@@ -1971,7 +1976,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
       </span>
     );
-    const showCompactProject = props.project !== null || props.projectDisplayName !== null;
+    const showCompactProject = projectDisplay.kind !== "none";
     const showCompactBranch = Boolean(checkoutThread.branch || worktreePath);
     const compactHasMeta =
       showCompactProject ||
@@ -2185,21 +2190,21 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     data-slot="compact-project-label"
                     className="inline-flex min-w-0 max-w-[60%] shrink items-center gap-1"
                   >
-                    {props.project ? (
+                    {props.project &&
+                    projectDisplay.kind === "project" &&
+                    !projectDisplay.primary.isAutoDetected ? (
                       <ProjectFavicon
                         project={props.project}
                         fallbackProjects={projectIconFallbacks}
                         className="size-3 shrink-0"
                       />
                     ) : null}
-                    {props.projectDisplayName ? (
-                      <span
-                        className="min-w-0 truncate text-2xs text-secondary-label"
-                        dir={textDirection(props.projectDisplayName)}
-                      >
-                        {props.projectDisplayName}
-                      </span>
-                    ) : null}
+                    <ProjectIdentityBadge
+                      display={projectDisplay}
+                      variant="sidebar"
+                      interactivePreview={!props.preview}
+                      className="text-2xs"
+                    />
                   </span>
                 ) : null}
                 {showCompactBranch ? (
@@ -2836,7 +2841,11 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
             thread={checkoutThread}
             project={props.project}
             projectIconFallbacks={projectIconFallbacks}
-            projectDisplayName={props.projectDisplayName}
+            projectDisplay={resolveThreadProjectDisplay({
+              thread: checkoutThread,
+              project: props.project,
+              projectDisplayName: props.projectDisplayName,
+            })}
             environmentLabel={props.environmentLabel}
             environmentMachine={props.environmentMachine}
             providerEntry={providerEntry}
