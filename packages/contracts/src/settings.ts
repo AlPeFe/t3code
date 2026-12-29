@@ -99,6 +99,14 @@ export const SidebarThreadSortOrder = Schema.Literals(["updated_at", "created_at
 export type SidebarThreadSortOrder = typeof SidebarThreadSortOrder.Type;
 const DEFAULT_SIDEBAR_THREAD_SORT_ORDER: SidebarThreadSortOrder = "updated_at";
 
+export const SidebarActiveSortOrder = Schema.Literals(["lastUsed", "manual", "newest"]);
+export type SidebarActiveSortOrder = typeof SidebarActiveSortOrder.Type;
+const DEFAULT_SIDEBAR_ACTIVE_SORT_ORDER: SidebarActiveSortOrder = "lastUsed";
+
+export const SidebarActiveDensity = Schema.Literals(["compact", "comfortable"]);
+export type SidebarActiveDensity = typeof SidebarActiveDensity.Type;
+const DEFAULT_SIDEBAR_ACTIVE_DENSITY: SidebarActiveDensity = "compact";
+
 export const SidebarProjectGroupingMode = Schema.Literals([
   "repository",
   "repository_path",
@@ -658,6 +666,12 @@ export const ClientSettingsSchema = Schema.Struct({
   ),
   sidebarThreadSortOrder: SidebarThreadSortOrder.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SIDEBAR_THREAD_SORT_ORDER)),
+  ),
+  sidebarActiveSortOrder: SidebarActiveSortOrder.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_SIDEBAR_ACTIVE_SORT_ORDER)),
+  ),
+  sidebarActiveDensity: SidebarActiveDensity.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_SIDEBAR_ACTIVE_DENSITY)),
   ),
   timestampFormat: TimestampFormat.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_TIMESTAMP_FORMAT)),

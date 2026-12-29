@@ -26,6 +26,7 @@ import {
   planSidebarGroupMove,
   planSidebarThreadDrop,
   applySidebarThreadDrop,
+  canReorderActiveSection,
   resolveSidebarReorderableThreadKeys,
   sortPinnedThreadsForSidebar,
   shouldNavigateAfterThreadPark,
@@ -1106,5 +1107,13 @@ describe("applySidebarThreadDrop", () => {
         (thread) => thread.id,
       ),
     ).toEqual(["b1", "a2"]);
+  });
+});
+
+describe("canReorderActiveSection", () => {
+  it("only allows manual drag reordering in the active section when manual sort is selected", () => {
+    expect(canReorderActiveSection("manual")).toBe(true);
+    expect(canReorderActiveSection("lastUsed")).toBe(false);
+    expect(canReorderActiveSection("newest")).toBe(false);
   });
 });

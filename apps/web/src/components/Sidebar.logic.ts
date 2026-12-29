@@ -26,7 +26,11 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ContextMenuItem } from "@t3tools/contracts/ipc";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
-import type { SidebarProjectSortOrder, SidebarThreadSortOrder } from "@t3tools/contracts/settings";
+import type {
+  SidebarActiveSortOrder,
+  SidebarProjectSortOrder,
+  SidebarThreadSortOrder,
+} from "@t3tools/contracts/settings";
 import type * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
   effectiveSnoozed,
@@ -201,6 +205,10 @@ export function useRetainedValue<T>(key: string | null, value: T | null): T | nu
 // Sortable owns drag transforms; replaying committed order would animate drops twice.
 export const animateSidebarLayoutChanges: AnimateLayoutChanges = (args) =>
   args.isSorting ? defaultAnimateLayoutChanges(args) : false;
+
+export function canReorderActiveSection(activeSortOrder: SidebarActiveSortOrder): boolean {
+  return activeSortOrder === "manual";
+}
 
 // Snoozed rows cannot accept drops without a wake time. Working rows only drag out as chat context.
 
