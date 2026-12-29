@@ -1,6 +1,7 @@
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { OrchestrationV2DetectedProject } from "@t3tools/contracts/orchestrationV2";
 import { contextMenuSourceOf } from "~/contextMenuSource";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -8,13 +9,13 @@ import {
   resolveProjectDisplayTitle,
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
+import { resolveThreadProjectDisplay } from "@t3tools/client-runtime/state/session-project-display";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
 import { ChevronDownIcon } from "lucide-react";
 import {
   memo,
@@ -41,6 +42,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { ProjectFavicon } from "../ProjectFavicon";
+import { ProjectIdentityBadge, ProjectIdentityCountPill } from "../ProjectIdentityBadge";
 import {
   WorkspaceBreadcrumb,
   WorkspaceBreadcrumbItem,
@@ -59,6 +61,8 @@ interface ChatHeaderProps {
   activeThreadId: ThreadId;
   activeThreadTitle: string;
   activeThreadLinkOrigin?: string | null | undefined;
+  activeThreadDetectedProjects?: ReadonlyArray<OrchestrationV2DetectedProject> | undefined;
+  activeProjectIsScratch?: boolean | undefined;
   isServerThread: boolean;
   activeProject: EnvironmentProject | null;
   /** Where the thread came from: its parent, the thread it was forked from or that launched it. */
@@ -91,6 +95,8 @@ export const ChatHeader = memo(function ChatHeader({
   activeThreadId,
   activeThreadTitle,
   activeThreadLinkOrigin,
+  activeThreadDetectedProjects,
+  activeProjectIsScratch,
   isServerThread,
   activeProject,
   originTitle,
@@ -108,10 +114,24 @@ export const ChatHeader = memo(function ChatHeader({
   const projects = useProjects();
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const iconFallbacks = useProjectIconFallbacks(activeProject, projectGroupingSettings);
-  const activeProjectName = activeProject
-    ? (scratchProjectDefaultLabel(activeProject, m) ??
-      resolveProjectDisplayTitle(activeProject, projects, projectGroupingSettings))
+  const resolvedProjectDisplayTitle = activeProject
+    ? resolveProjectDisplayTitle(activeProject, projects, projectGroupingSettings)
     : undefined;
+  const projectDisplay = resolveThreadProjectDisplay({
+    thread: {
+      title: activeThreadTitle,
+      detectedProjects: activeThreadDetectedProjects,
+    },
+    project: activeProject,
+    projectDisplayName: resolvedProjectDisplayTitle,
+    isScratchProject: activeProjectIsScratch,
+  });
+  const activeProjectName =
+    projectDisplay.kind === "project"
+      ? projectDisplay.primary.name
+      : projectDisplay.kind === "micro-summary"
+        ? projectDisplay.summary
+        : undefined;
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
   const interfaceFont = useClientSettings((settings) => settings.fontFamilySans);
   const breadcrumbContainerRef = useRef<HTMLDivElement>(null);
@@ -302,21 +322,26 @@ export const ChatHeader = memo(function ChatHeader({
       closeRename();
     }
   };
-  const projectLabel = activeProject ? (
-    <>
-      <ProjectFavicon
-        project={activeProject}
-        fallbackProjects={iconFallbacks}
-        className="size-3.5"
-      />
-      <MiddleTruncate
-        data-slot="workspace-breadcrumb-text"
-        value={activeProjectName ?? ""}
-        showTitle={false}
-        variant="cap-aligned"
-      />
-    </>
-  ) : null;
+  const projectLabel =
+    activeProject && projectDisplay.kind === "project" ? (
+      <>
+        <ProjectFavicon
+          project={activeProject}
+          fallbackProjects={iconFallbacks}
+          className="size-3.5"
+        />
+        <MiddleTruncate
+          data-slot="workspace-breadcrumb-text"
+          value={projectDisplay.primary.name}
+          showTitle={false}
+          variant="cap-aligned"
+        />
+      </>
+    ) : null;
+  const showAssignedProjectAction =
+    activeProject !== null &&
+    projectDisplay.kind === "project" &&
+    !projectDisplay.primary.isAutoDetected;
   return (
     <div
       ref={breadcrumbContainerRef}
@@ -330,39 +355,50 @@ export const ChatHeader = memo(function ChatHeader({
         ariaLabel={gt`Thread breadcrumb`}
         className="flex-1 overflow-clip [overflow-clip-margin:2px]"
       >
-        {activeProject ? (
+        {projectDisplay.kind !== "none" ? (
           <>
             <WorkspaceBreadcrumbItem className="shrink">
-              {onNewThreadInProject === undefined ? (
-                <SharedTooltipTrigger
-                  render={
-                    <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-muted-foreground" />
-                  }
-                  label={activeProjectName}
-                >
-                  {projectLabel}
-                </SharedTooltipTrigger>
+              {showAssignedProjectAction ? (
+                <span className="inline-flex min-w-0 max-w-full items-center gap-1.5">
+                  {onNewThreadInProject === undefined ? (
+                    <SharedTooltipTrigger
+                      render={
+                        <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-muted-foreground" />
+                      }
+                      label={projectDisplay.primary.name}
+                    >
+                      {projectLabel}
+                    </SharedTooltipTrigger>
+                  ) : (
+                    <SharedTooltipTrigger
+                      render={
+                        <button
+                          type="button"
+                          aria-label={gt`New thread in ${{ project: projectDisplay.primary.name }}`}
+                          onClick={onNewThreadInProject}
+                          className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                          data-abandons-rename
+                        />
+                      }
+                      label={
+                        <>
+                          <T>
+                            New thread in <Var>{projectDisplay.primary.name}</Var>
+                          </T>
+                        </>
+                      }
+                    >
+                      {projectLabel}
+                    </SharedTooltipTrigger>
+                  )}
+                  <ProjectIdentityCountPill display={projectDisplay} side="bottom" />
+                </span>
               ) : (
-                <SharedTooltipTrigger
-                  render={
-                    <button
-                      type="button"
-                      aria-label={gt`New thread in ${{ project: activeProjectName }}`}
-                      onClick={onNewThreadInProject}
-                      className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                      data-abandons-rename
-                    />
-                  }
-                  label={
-                    <>
-                      <T>
-                        New thread in <Var>{activeProjectName}</Var>
-                      </T>
-                    </>
-                  }
-                >
-                  {projectLabel}
-                </SharedTooltipTrigger>
+                <ProjectIdentityBadge
+                  display={projectDisplay}
+                  variant="header"
+                  className="text-muted-foreground"
+                />
               )}
             </WorkspaceBreadcrumbItem>
             <WorkspaceBreadcrumbSeparator>

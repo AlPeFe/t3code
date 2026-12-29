@@ -183,6 +183,7 @@
     "./state/pull-requests": "./src/state/pullRequests.ts",
     "./state/project-grouping": "./src/state/projectGrouping.ts",
     "./state/scratch-project-title": "./src/state/scratchProjectTitle.ts",
+    "./state/session-project-display": "./src/state/sessionProjectDisplay.ts",
     "./state/relay": "./src/state/relayDiscovery.ts",
     "./state/review": "./src/state/review.ts",
     "./state/runtime": "./src/state/runtime.ts",

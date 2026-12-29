@@ -143,6 +143,8 @@ import {
 } from "../Sidebar.snooze";
 import { useQuietThreadShell } from "../../state/entities";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
+import { ProjectIdentityBadge } from "../ProjectIdentityBadge";
+import { resolveThreadProjectDisplay } from "@t3tools/client-runtime/state/session-project-display";
 import { ThreadSearchMatchExcerpt } from "../ThreadSearchMatch";
 import { makeWorkspaceFileDropHandlers } from "../chat/workspaceFileDrop";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
@@ -1665,18 +1667,22 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     switch (token.id) {
       case "projectIcon":
         return projectFavicon;
-      case "projectName":
-        return props.projectDisplayName ? (
-          <span
-            className={cn(
-              "truncate font-normal text-secondary-label text-xs",
-              sidebarRowItemFlexClassName(token, titleStretches),
-            )}
-            dir={textDirection(props.projectDisplayName)}
-          >
-            {props.projectDisplayName}
-          </span>
-        ) : null;
+      case "projectName": {
+        const projectDisplay = resolveThreadProjectDisplay({
+          thread,
+          project: props.project,
+          projectDisplayName: props.projectDisplayName,
+        });
+        if (projectDisplay.kind === "none") return null;
+        return (
+          <ProjectIdentityBadge
+            display={projectDisplay}
+            variant="sidebar"
+            interactivePreview={!props.preview}
+            className={sidebarRowItemFlexClassName(token, titleStretches)}
+          />
+        );
+      }
       case "environment":
         if (props.environmentLabel === null) return null;
         return token.form === "compact" ? (

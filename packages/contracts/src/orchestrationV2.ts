@@ -619,6 +619,20 @@ export const sameThreadGroup = (
   b: ThreadGroup | null | undefined,
 ) => a?.id === b?.id && a?.name === b?.name && iconKey(a?.icon) === iconKey(b?.icon);
 
+/** A git or GitHub repository auto-detected from a session's worktree, folders or activity. */
+export const OrchestrationV2DetectedProject = Schema.Struct({
+  key: TrimmedNonEmptyString,
+  name: TrimmedNonEmptyString,
+  owner: Schema.optional(TrimmedNonEmptyString),
+  fullName: Schema.optional(TrimmedNonEmptyString),
+  url: Schema.optional(TrimmedNonEmptyString),
+  path: TrimmedNonEmptyString,
+  projectId: Schema.optional(ProjectId),
+  provider: TrimmedNonEmptyString,
+  isPrimary: Schema.optional(Schema.Boolean),
+});
+export type OrchestrationV2DetectedProject = typeof OrchestrationV2DetectedProject.Type;
+
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
@@ -635,6 +649,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   branchPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   /** Issues linked to this thread; optional so pre-linking servers still decode. */
   issues: Schema.optional(Schema.Array(ThreadIssueLink)),
+  /** Repositories detected from this session's workspace and activity. Absent from older servers. */
+  detectedProjects: Schema.optional(Schema.Array(OrchestrationV2DetectedProject)),
   activeProviderThreadId: Schema.NullOr(ProviderThreadId),
   historyOrigin: Schema.optional(OrchestrationV2ThreadHistoryOrigin),
   linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
@@ -2653,6 +2669,7 @@ export const OrchestrationV2DomainEvent = Schema.Union([
       "thread.metadata-updated",
       "thread.pull-request-synced",
       "thread.issue-synced",
+      "thread.detected-projects-synced",
       "thread.runtime-mode-updated",
       "thread.interaction-mode-updated",
       "thread.model-selection-updated",
@@ -2863,6 +2880,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   branchPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   /** Issues linked to this thread; optional so pre-linking servers still decode. */
   issues: Schema.optional(Schema.Array(ThreadIssueLink)),
+  /** Repositories detected from this session's workspace and activity. Absent from older servers. */
+  detectedProjects: Schema.optional(Schema.Array(OrchestrationV2DetectedProject)),
   lineage: OrchestrationV2AppThreadLineage,
   forkedFrom: Schema.NullOr(OrchestrationV2AppThread.fields.forkedFrom),
   activeProviderThreadId: Schema.NullOr(ProviderThreadId),
@@ -2975,6 +2994,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   pullRequests: OrchestrationV2ThreadShell.fields.pullRequests,
   branchPullRequest: OrchestrationV2ThreadShell.fields.branchPullRequest,
   issues: OrchestrationV2ThreadShell.fields.issues,
+  detectedProjects: OrchestrationV2ThreadShell.fields.detectedProjects,
   lineage: Schema.optionalKey(OrchestrationV2ThreadShell.fields.lineage),
   forkedFrom: Schema.optionalKey(OrchestrationV2ThreadShell.fields.forkedFrom),
   activeProviderThreadId: Schema.optionalKey(
@@ -3566,6 +3586,7 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
       "thread.marked-unread",
       "thread.pull-request-synced",
       "thread.issue-synced",
+      "thread.detected-projects-synced",
       "thread.metadata-updated",
       "thread.runtime-mode-updated",
       "thread.interaction-mode-updated",

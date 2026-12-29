@@ -275,6 +275,10 @@ export interface EnvironmentThreadShell {
   readonly branchPullRequest?: ThreadLinkedPullRequest | null;
   /** Absent from rows built before issue linking; the server sends an empty list. */
   readonly issues?: ReadonlyArray<import("@t3tools/contracts/issue").ThreadIssueLink>;
+  /** Repositories auto-detected from this session's worktree, folders or activity. */
+  readonly detectedProjects?: ReadonlyArray<
+    import("@t3tools/contracts/orchestrationV2").OrchestrationV2DetectedProject
+  >;
   /**
    * Server-tracked visited watermark. `undefined` means the environment's
    * server predates visited tracking and clients should fall back to any
@@ -416,6 +420,7 @@ export function presentThreadShell(
         ? branchPullRequest
         : null,
     issues: thread.issues ?? [],
+    ...(thread.detectedProjects === undefined ? {} : { detectedProjects: thread.detectedProjects }),
     lineage: thread.lineage,
     forkedFrom: thread.forkedFrom,
     linkOrigin: thread.linkOrigin ?? null,
