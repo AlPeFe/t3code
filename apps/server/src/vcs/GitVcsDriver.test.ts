@@ -2765,7 +2765,7 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
       yield* Effect.forEach(Array.from({ length: 100 }).keys(), (index) =>
         fileSystem.writeFileString(path.join(cwd, `new-${index}.txt`), `new file ${index}\n`),
       );
-      // This blob compresses below the packing limit but takes 64 KiB to recompress.
+      // This blob compresses below 16 KiB but stays loose because its uncompressed size is 64 KiB.
       yield* fileSystem.writeFile(path.join(cwd, "large.bin"), new Uint8Array(64 * 1024));
       yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
 
