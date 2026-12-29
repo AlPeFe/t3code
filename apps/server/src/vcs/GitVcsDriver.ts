@@ -2635,9 +2635,11 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           return new Set(small);
         }).pipe(
           Effect.catch((cause) =>
-            Effect.logDebug("checkpoint objects stay loose", { cwd: input.cwd, cause }).pipe(
-              Effect.as(new Set<string>()),
-            ),
+            Effect.logDebug("checkpoint objects stay loose", {
+              cwd: input.cwd,
+              errorTag: cause._tag,
+              failureKind: cause._tag === "VcsProcessExitError" ? cause.failureKind : undefined,
+            }).pipe(Effect.as(new Set<string>())),
           ),
         );
 
