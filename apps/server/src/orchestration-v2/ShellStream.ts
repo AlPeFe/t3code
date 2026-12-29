@@ -20,7 +20,6 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { turnItemCanChangeUserWait } from "@t3tools/shared/agentAwareness";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
-import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- a synchronous digest of a few project rows.
 import * as NodeCrypto from "node:crypto";
 import type * as Arr from "effect/Array";
@@ -686,25 +685,12 @@ export function isSubagentTranscriptEvent(event: OrchestrationV2StoredEvent["eve
   }
 }
 
-/**
- * Work steps whose updates move a running thread's item counts. The other turn items, and T3's
- * own tools (a thread wait), can change its status, error or pending request.
- */
+// Even an ordinary tool starting or finishing can toggle blockedOnThreadWait.
 function isWorkStep(event: OrchestrationV2StoredEvent["event"]): boolean {
-  if (event.type !== "turn-item.updated") return false;
-  switch (event.payload.type) {
-    case "assistant_message":
-    case "reasoning":
-    case "command_execution":
-    case "file_change":
-    case "file_search":
-    case "web_search":
-      return true;
-    case "dynamic_tool":
-      return resolveT3McpToolId(event.payload.toolName) === null;
-    default:
-      return false;
-  }
+  return (
+    event.type === "turn-item.updated" &&
+    (event.payload.type === "assistant_message" || event.payload.type === "reasoning")
+  );
 }
 
 /** Focused subagents and streaming transcript deltas skip full shell rebuilds. */

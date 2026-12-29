@@ -185,18 +185,18 @@ it.effect("holds work steps for the next second, but never status changes or the
     const send = (sequence: number, payload: object, type = "turn-item.updated") =>
       Queue.offer(source, {
         sequence,
-        event: { threadId: `thread-${sequence}`, type, payload },
+        event: { threadId: "thread", type, payload },
       } as ApplicationStoredEvent);
-    const command = { type: "command_execution" };
+    const text = { type: "assistant_message" };
 
-    yield* send(1, command);
-    yield* send(2, { type: "dynamic_tool", toolName: "Skill" });
+    yield* send(1, text);
+    yield* send(2, { type: "reasoning" });
     yield* TestClock.adjust(Duration.millis(999));
     expect(yield* Queue.size(groups)).toBe(0);
     yield* TestClock.adjust(Duration.millis(1));
     expect(yield* Queue.take(groups)).toEqual([1, 2]);
 
-    yield* send(3, command);
+    yield* send(3, text);
     yield* send(4, { status: "completed" }, "run.updated");
     yield* TestClock.adjust(Duration.millis(50));
     expect(yield* Queue.take(groups)).toEqual([3, 4]);
@@ -205,13 +205,34 @@ it.effect("holds work steps for the next second, but never status changes or the
     yield* TestClock.adjust(Duration.millis(50));
     expect(yield* Queue.take(groups)).toEqual([5]);
 
-    yield* send(6, { type: "dynamic_tool", toolName: "mcp__t3-code__t3_thread_wait" });
+    yield* send(6, {
+      type: "dynamic_tool",
+      toolName: "mcp__t3-code__t3_thread_wait",
+      status: "running",
+    });
     yield* TestClock.adjust(Duration.millis(50));
     expect(yield* Queue.take(groups)).toEqual([6]);
 
-    yield* send(7, command);
+    // Starting or finishing concurrent work can toggle blockedOnThreadWait without a run update.
+    let sequence = 6;
+    for (const item of [
+      { type: "command_execution" },
+      { type: "dynamic_tool", toolName: "Skill" },
+      { type: "file_change" },
+      { type: "file_search" },
+      { type: "web_search" },
+    ]) {
+      for (const status of ["running", "completed"]) {
+        yield* send(++sequence, { ...item, status });
+        yield* TestClock.adjust(Duration.millis(50));
+        expect(yield* Queue.size(groups)).toBe(1);
+        expect(yield* Queue.take(groups)).toEqual([sequence]);
+      }
+    }
+
+    yield* send(++sequence, text);
     yield* Queue.end(source);
-    expect(yield* Queue.take(groups)).toEqual([7]);
+    expect(yield* Queue.take(groups)).toEqual([sequence]);
   }),
 );
 
