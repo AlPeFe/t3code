@@ -11,11 +11,21 @@ const projectId = ProjectId.make("project-a");
 const claude = ProviderInstanceId.make("claudeAgent");
 const codex = ProviderInstanceId.make("codex");
 
-const skill = (name: string, enabled = true) => ({ name, path: `/skills/${name}`, enabled });
+const skill = (
+  name: string,
+  enabled = true,
+  extra?: { readonly description?: string; readonly shortDescription?: string },
+) => ({ name, path: `/skills/${name}`, enabled, ...extra });
 const provider = (
   instanceId: ProviderInstanceId,
   skills: ReturnType<typeof skill>[],
-): ServerProvider => ({ instanceId, skills }) as unknown as ServerProvider;
+  enabled?: boolean,
+): ServerProvider =>
+  ({
+    instanceId,
+    skills,
+    ...(enabled === undefined ? {} : { enabled }),
+  }) as unknown as ServerProvider;
 
 const settings = {
   ...DEFAULT_SERVER_SETTINGS,
@@ -87,6 +97,40 @@ describe("listAgentTools", () => {
     expect(
       resolveAgentTools(settings, projectId, overrides).servers.map((server) => server.name),
     ).toEqual(["github", "tracker"]);
+  });
+
+  it("merges descriptions across providers, falls back to shortDescription, and skips disabled providers", () => {
+    const disabledProvider = ProviderInstanceId.make("cursor");
+    const listed = listAgentTools({
+      settings,
+      projectId,
+      overrides: undefined,
+      providers: [
+        provider(claude, [
+          skill("review"),
+          skill("deploy", true, { shortDescription: "Ship a build" }),
+        ]),
+        provider(codex, [skill("review", true, { description: "Run a code review pass" })]),
+        provider(disabledProvider, [skill("ghost-skill")], false),
+      ],
+    });
+
+    expect(listed.skills).toEqual([
+      {
+        name: "deploy",
+        description: "Ship a build",
+        providers: [claude],
+        settingsEnabled: true,
+        enabled: true,
+      },
+      {
+        name: "review",
+        description: "Run a code review pass",
+        providers: [claude, codex],
+        settingsEnabled: true,
+        enabled: true,
+      },
+    ]);
   });
 });
 

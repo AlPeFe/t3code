@@ -109,15 +109,20 @@ export function listAgentTools(input: {
     { name: string; description?: string; providers: ProviderInstanceId[] }
   >();
   for (const provider of input.providers) {
+    if (provider.enabled === false) continue;
     const workspace = provider.workspaceSnapshots?.find((snapshot) => snapshot.cwd === input.cwd);
     for (const skill of workspace?.skills ?? provider.skills) {
       if (!skill.enabled) continue;
       const key = skill.name.toLowerCase();
+      const description = skill.description?.trim() || skill.shortDescription?.trim() || undefined;
       const entry = skills.get(key) ?? {
         name: skill.name,
-        ...(skill.description === undefined ? {} : { description: skill.description }),
+        ...(description === undefined ? {} : { description }),
         providers: [],
       };
+      if (entry.description === undefined && description !== undefined) {
+        entry.description = description;
+      }
       if (!entry.providers.includes(provider.instanceId)) entry.providers.push(provider.instanceId);
       skills.set(key, entry);
     }

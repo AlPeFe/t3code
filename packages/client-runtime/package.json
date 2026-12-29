@@ -54,6 +54,7 @@
     "./provider-models": "./src/providerModels.ts",
     "./tools-settings": "./src/toolsSettings.ts",
     "./tools-matrix": "./src/toolsMatrix.ts",
+    "./harness-tools-menu": "./src/harnessToolsMenu.ts",
     "./acp-agents": "./src/acpAgents.ts",
     "./acp-sessions": "./src/acpSessions.ts",
     "./environment-form": "./src/environmentForm.ts",
