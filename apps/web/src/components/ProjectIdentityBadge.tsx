@@ -128,6 +128,7 @@ export function ProjectIdentityCountPill(props: {
   readonly display: Extract<ThreadProjectDisplay, { readonly kind: "project" }>;
   readonly side?: "top" | "bottom" | "left" | "right" | undefined;
   readonly interactivePreview?: boolean | undefined;
+  readonly focusable?: boolean | undefined;
   readonly className?: string | undefined;
 }) {
   const gt = useGT();
@@ -136,7 +137,7 @@ export function ProjectIdentityCountPill(props: {
 
   const pill = (
     <span
-      tabIndex={props.interactivePreview === false ? undefined : 0}
+      tabIndex={props.interactivePreview === false || props.focusable === false ? undefined : 0}
       aria-label={gt`${{ count: extraCount }} more projects`}
       data-slot="project-identity-extra-count"
       className={cn(

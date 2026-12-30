@@ -468,9 +468,18 @@ export function applyOrchestrationV2ProjectionEvent(
     case "thread.visited":
     case "thread.tags-updated":
     case "thread.tool-overrides-updated":
-    case "thread.detected-projects-synced":
     case "thread.marked-unread":
       return { ...projection, thread: event.payload };
+    case "thread.detected-projects-synced":
+      return {
+        ...projection,
+        thread: {
+          ...projection.thread,
+          ...(event.payload.detectedProjects === undefined
+            ? {}
+            : { detectedProjects: event.payload.detectedProjects }),
+        },
+      };
     case "thread.visit-recorded":
       return {
         ...projection,

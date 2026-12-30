@@ -1511,3 +1511,39 @@ describe("compacted reasoning live settle", () => {
     });
   });
 });
+
+it("merges only detectedProjects on thread.detected-projects-synced without overwriting concurrent thread edits", () => {
+  const renamed: OrchestrationV2ThreadProjection = {
+    ...emptyProjection,
+    thread: {
+      ...emptyProjection.thread,
+      title: "User renamed title",
+      group: { id: "grp-1", name: "limes", tag: "Backend" },
+    },
+  };
+  const next = applyOrchestrationV2ProjectionEvent(renamed, {
+    id: EventId.make("event-detected-projects"),
+    type: "thread.detected-projects-synced",
+    threadId,
+    occurredAt: now,
+    payload: {
+      ...emptyProjection.thread,
+      title: "Stale title before rename",
+      group: null,
+      detectedProjects: [
+        {
+          key: "github.com/alpefe/limes",
+          name: "limes",
+          path: "/repos/limes",
+          provider: "github",
+          isPrimary: true,
+        },
+      ],
+    },
+  } as OrchestrationV2DomainEvent);
+
+  expect(next?.thread.title).toBe("User renamed title");
+  expect(next?.thread.group).toEqual({ id: "grp-1", name: "limes", tag: "Backend" });
+  expect(next?.thread.detectedProjects).toHaveLength(1);
+  expect(next?.thread.detectedProjects?.[0]?.name).toBe("limes");
+});

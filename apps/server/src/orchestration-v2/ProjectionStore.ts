@@ -1693,11 +1693,22 @@ export function applyToProjection(
     case "thread.tool-overrides-updated":
     case "thread.pull-request-synced":
     case "thread.issue-synced":
-    case "thread.detected-projects-synced":
       return {
         ...base,
         thread: event.payload,
         updatedAt: event.payload.updatedAt,
+      };
+    // Background project detection only patches detectedProjects so concurrent edits cannot be clobbered.
+    case "thread.detected-projects-synced":
+      return {
+        ...base,
+        thread: {
+          ...projection.thread,
+          ...(event.payload.detectedProjects === undefined
+            ? {}
+            : { detectedProjects: event.payload.detectedProjects }),
+        },
+        updatedAt: projection.updatedAt,
       };
     case "thread.visited":
     case "thread.marked-unread":
@@ -3572,6 +3583,26 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               );
               break;
             }
+            case "thread.detected-projects-synced": {
+              if (writes.length > 0) yield* sql.batch(writes.splice(0));
+              const existingThread = yield* getThread(event.threadId).pipe(
+                Effect.orElseSucceed(() => null),
+              );
+              if (existingThread === null) break;
+              const mergedThread = {
+                ...existingThread,
+                ...(event.payload.detectedProjects === undefined
+                  ? {}
+                  : { detectedProjects: event.payload.detectedProjects }),
+              };
+              const payloadJson = yield* encodeThreadPayload(mergedThread);
+              writes.push(sql`
+                UPDATE orchestration_v2_projection_threads
+                SET payload_json = ${payloadJson}
+                WHERE thread_id = ${event.threadId}
+              `);
+              break;
+            }
             case "thread.created":
             case "thread.archived":
             case "thread.unarchived":
@@ -3592,7 +3623,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             case "thread.metadata-updated":
             case "thread.pull-request-synced":
             case "thread.issue-synced":
-            case "thread.detected-projects-synced":
             case "thread.runtime-mode-updated":
             case "thread.interaction-mode-updated":
             case "thread.model-selection-updated":

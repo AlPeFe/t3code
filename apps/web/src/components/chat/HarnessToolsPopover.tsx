@@ -121,13 +121,14 @@ export function HarnessToolsPopover({
     serverEnvironment.toolsList({ environmentId, input: toolsListInput }),
     m,
   );
+  // Defer agent CLI config scanning and favicon fetches until the popover is actually opened.
   const agentMcpQuery = useEnvironmentQuery(
-    canManageMcp ? serverEnvironment.agentMcpServers({ environmentId, input: {} }) : null,
+    open && canManageMcp ? serverEnvironment.agentMcpServers({ environmentId, input: {} }) : null,
     m,
   );
   const hasT3McpServers = (toolsListQuery.data?.mcpServers.length ?? 0) > 0;
   const mcpIconsQuery = useEnvironmentQuery(
-    hasT3McpServers ? serverEnvironment.mcpServerIcons({ environmentId, input: {} }) : null,
+    open && hasT3McpServers ? serverEnvironment.mcpServerIcons({ environmentId, input: {} }) : null,
     m,
   );
   const mcpFailures = mcpFailuresInScope(

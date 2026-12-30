@@ -18,8 +18,15 @@ const decodeEnvelope = Schema.decodeUnknownEffect(
 );
 const decodeRow = Schema.decodeUnknownEffect(OrchestrationV2ThreadShellJson);
 
-const { modelSelection, group, tags, opens, pendingBackgroundTasks, providerInstanceHistory } =
-  OrchestrationV2ThreadShellJson.fields;
+const {
+  modelSelection,
+  group,
+  tags,
+  opens,
+  pendingBackgroundTasks,
+  providerInstanceHistory,
+  detectedProjects,
+} = OrchestrationV2ThreadShellJson.fields;
 // Common fields that only their own codec can read.
 const fieldDecoders = Object.entries({
   modelSelection: Schema.decodeUnknownOption(modelSelection),
@@ -28,6 +35,7 @@ const fieldDecoders = Object.entries({
   opens: Schema.decodeUnknownOption(opens),
   pendingBackgroundTasks: Schema.decodeUnknownOption(pendingBackgroundTasks),
   providerInstanceHistory: Schema.decodeUnknownOption(providerInstanceHistory),
+  detectedProjects: Schema.decodeUnknownOption(detectedProjects),
 });
 
 /** Rows mostly repeat these values, so each distinct one is decoded once per cache read. */

@@ -120,6 +120,8 @@ export interface ThreadActionMenuState {
   readonly groupTag?: string | null;
   /** The groups this thread can join. */
   readonly groups?: ReadonlyArray<ThreadGroup>;
+  /** Optional short detail per group id (e.g. member count + lead thread title). */
+  readonly groupDetails?: ReadonlyMap<string, string>;
   readonly branch: string | null;
   readonly isPinned: boolean;
   readonly isSettled: boolean;
@@ -216,13 +218,14 @@ export function buildGroupMenuItems(
   state: {
     readonly grouped: boolean;
     readonly groups: ReadonlyArray<ThreadGroup>;
+    readonly groupDetails?: ReadonlyMap<string, string>;
     readonly projectName?: string;
     readonly groupTag?: string | null;
     readonly disabled?: boolean;
   },
   resolve: MessageResolver = mSource,
 ): ReadonlyArray<ContextMenuItem<GroupMenuId>> {
-  const { grouped, groups, projectName, groupTag } = state;
+  const { grouped, groups, groupDetails, projectName, groupTag } = state;
   const lock = state.disabled ? { disabled: true } : {};
   const createLabel = projectName
     ? resolve(msg`New "${{ project: projectName }}" group…`)
@@ -250,11 +253,15 @@ export function buildGroupMenuItems(
           icon: "list-tree",
           ...lock,
           children: [
-            ...groups.map((group) => ({
-              id: `group:${group.id}` as const,
-              label: group.name,
-              ...lock,
-            })),
+            ...groups.map((group) => {
+              const detail = groupDetails?.get(group.id);
+              return {
+                id: `group:${group.id}` as const,
+                label: group.name,
+                ...(detail ? { detail } : {}),
+                ...lock,
+              };
+            }),
             { id: "group", label: createLabel, separatorBefore: true, ...lock },
           ],
         },
@@ -453,6 +460,7 @@ export function buildSidebarThreadMenuItems(
           {
             grouped: state.grouped,
             groups: state.groups ?? [],
+            ...(state.groupDetails ? { groupDetails: state.groupDetails } : {}),
             ...(state.groupProjectName ? { projectName: state.groupProjectName } : {}),
             groupTag: state.groupTag ?? null,
           },

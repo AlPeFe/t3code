@@ -270,10 +270,14 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
     pendingThreads.some((thread) => thread.group?.id !== entry.group.id),
   );
   const memberCountByGroupId = new Map<string, number>();
+  const memberPreviewByGroupId = new Map<string, string>();
   if (request.kind === "add") {
     for (const shell of readThreadShells()) {
       if (shell.archivedAt !== null || !shell.group) continue;
       memberCountByGroupId.set(shell.group.id, (memberCountByGroupId.get(shell.group.id) ?? 0) + 1);
+      if (!memberPreviewByGroupId.has(shell.group.id) && shell.title.trim().length > 0) {
+        memberPreviewByGroupId.set(shell.group.id, shell.title.trim());
+      }
     }
   }
   const siblingTags =
@@ -541,21 +545,32 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
                   .filter((g) => matchesSearch(g))
                   .map(({ group: g }) => {
                     const count = memberCountByGroupId.get(g.id) ?? 0;
+                    const previewTitle = memberPreviewByGroupId.get(g.id);
                     return (
                       <button
                         key={g.id}
                         type="button"
                         disabled={busy}
                         onClick={() => void apply(g)}
-                        className="flex h-9 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-accent"
+                        className="flex min-h-9 cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-accent"
                       >
                         <ThreadGroupIcon
                           icon={g.icon}
                           className="size-4 shrink-0 text-muted-foreground"
                         />
-                        <span className="min-w-0 flex-1 truncate" dir={textDirection(g.name)}>
-                          {g.name}
-                        </span>
+                        <div className="flex min-w-0 flex-1 flex-col">
+                          <span className="truncate font-medium" dir={textDirection(g.name)}>
+                            {g.name}
+                          </span>
+                          {previewTitle ? (
+                            <span
+                              className="truncate text-2xs text-muted-foreground"
+                              dir={textDirection(previewTitle)}
+                            >
+                              {previewTitle}
+                            </span>
+                          ) : null}
+                        </div>
                         {count > 0 ? (
                           <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
                             {count}

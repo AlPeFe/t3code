@@ -55,6 +55,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-list";
 import { activeSortKeys, sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
 import {
+  filterProjectMatchingGroups,
   pinnedThreadsByGroup,
   resolveThreadProjectGroupIdentity,
   stripThreadGroupTag,
@@ -2411,6 +2412,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     })();
   };
   const attemptPinStable = useStableCallback(attemptPin);
+  const handleEditGroupTag = useStableCallback(
+    (target: Pick<EnvironmentThreadShell, "environmentId" | "id">) => {
+      const live = threadByKeyRef.current.get(
+        scopedThreadKey(scopeThreadRef(target.environmentId, target.id)),
+      );
+      if (live?.group) {
+        openThreadGroupDialog({ kind: "tag", thread: live, group: live.group });
+      }
+    },
+  );
   const attemptUnpin = (
     threadRef: ScopedThreadRef,
     confirmation?: ReturnType<typeof requestThreadGroupUnpinConfirmation>,
@@ -2820,7 +2831,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     )
       return null;
     const from = thread.group?.id ?? null;
-    const to = target.group === null ? null : groupOutlinesByGroup.get(target.group)?.group;
+    const rawTargetGroup =
+      target.group === null ? null : groupOutlinesByGroup.get(target.group)?.group;
+    const to =
+      rawTargetGroup === null || rawTargetGroup === undefined
+        ? rawTargetGroup
+        : stripThreadGroupTag(rawTargetGroup);
+    if (to && to.projectKey) {
+      const draggedIdentity = resolveThreadProjectGroupIdentity({
+        thread,
+        project: projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null,
+        projectDisplayName:
+          projectDisplayNameByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null,
+      });
+      if (filterProjectMatchingGroups([to], draggedIdentity).length === 0) {
+        return null;
+      }
+    }
     // A thread that comes back from Snoozed or Settled keeps its group wherever it lands.
     const group =
       to === undefined ||
@@ -3184,6 +3211,25 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ? selectionIdentities[0]!
           : null;
       const groups = joinableGroups(selectedThreads, sharedSelectionIdentity);
+      const selectionGroupDetails = new Map<string, string>();
+      if (groups && groups.length > 0) {
+        const groupIds = new Set(groups.map((g) => g.id));
+        const counts = new Map<string, number>();
+        const firstTitles = new Map<string, string>();
+        for (const candidate of threadByKeyRef.current.values()) {
+          const gid = candidate.group?.id;
+          if (!gid || !groupIds.has(gid) || candidate.archivedAt !== null) continue;
+          counts.set(gid, (counts.get(gid) ?? 0) + 1);
+          if (!firstTitles.has(gid)) firstTitles.set(gid, candidate.title);
+        }
+        for (const g of groups) {
+          const n = counts.get(g.id) ?? 0;
+          const first = firstTitles.get(g.id);
+          if (n > 0) {
+            selectionGroupDetails.set(g.id, first ? `${n} · ${first.slice(0, 28)}` : `${n}`);
+          }
+        }
+      }
       const clicked = await settlePromise(() =>
         api.contextMenu.show(
           // Same groups as the single-thread menu: status, edit and organize, remove.
@@ -3245,6 +3291,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     {
                       grouped: selectedThreads.some((thread) => thread.group),
                       groups,
+                      groupDetails: selectionGroupDetails,
                       ...(sharedSelectionIdentity
                         ? { projectName: sharedSelectionIdentity.projectName }
                         : {}),
@@ -3532,6 +3579,25 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             projectDisplayNameByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null,
         });
         const threadJoinableGroups = joinableGroups([thread], threadProjectIdentity);
+        const threadGroupDetails = new Map<string, string>();
+        if (threadJoinableGroups && threadJoinableGroups.length > 0) {
+          const groupIds = new Set(threadJoinableGroups.map((g) => g.id));
+          const counts = new Map<string, number>();
+          const firstTitles = new Map<string, string>();
+          for (const candidate of threadByKeyRef.current.values()) {
+            const gid = candidate.group?.id;
+            if (!gid || !groupIds.has(gid) || candidate.archivedAt !== null) continue;
+            counts.set(gid, (counts.get(gid) ?? 0) + 1);
+            if (!firstTitles.has(gid)) firstTitles.set(gid, candidate.title);
+          }
+          for (const g of threadJoinableGroups) {
+            const n = counts.get(g.id) ?? 0;
+            const first = firstTitles.get(g.id);
+            if (n > 0) {
+              threadGroupDetails.set(g.id, first ? `${n} · ${first.slice(0, 28)}` : `${n}`);
+            }
+          }
+        }
         // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
         const wasPoppedOut = isThreadPoppedOut(threadRef);
         const clicked = await settlePromise(() =>
@@ -3547,6 +3613,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   ? {
                       grouped: !!thread.group,
                       groups: threadJoinableGroups,
+                      groupDetails: threadGroupDetails,
                       groupProjectName: threadProjectIdentity.projectName,
                       groupTag: thread.group?.tag ?? null,
                     }
@@ -4321,19 +4388,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           onPin={attemptPinStable}
                           onUnpin={attemptUnpin}
                           onAcknowledgeWoke={acknowledgeWoke}
-                          onEditGroupTag={
-                            thread.group
-                              ? (target) => {
-                                  if (target.group) {
-                                    openThreadGroupDialog({
-                                      kind: "tag",
-                                      thread: target,
-                                      group: target.group,
-                                    });
-                                  }
-                                }
-                              : undefined
-                          }
+                          onEditGroupTag={thread.group ? handleEditGroupTag : undefined}
                           onFileDropThreads={handleFileDrop}
                         />
                       );

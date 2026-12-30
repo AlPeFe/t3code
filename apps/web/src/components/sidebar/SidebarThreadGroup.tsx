@@ -4,6 +4,7 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
 import {
+  stripThreadGroupTag,
   threadGroupPinnable,
   threadGroupPullRequestCount,
   threadGroups,
@@ -156,21 +157,29 @@ function sidebarOutlines(
 ) {
   const result = new Map<string, Outline>();
   const settledGroups = threadGroups(settledThreads);
-  // A group's icon lives on its members; the first that has one shows in every section.
+  // A group's icon and projectKey live on its members; share them across every section without leaking per-thread tags.
   const groupIcons = new Map<string, NonNullable<ThreadGroup["icon"]>>();
+  const groupProjectKeys = new Map<string, string>();
   for (const thread of loadedThreads) {
     if (thread.group?.icon && !groupIcons.has(thread.group.id))
       groupIcons.set(thread.group.id, thread.group.icon);
+    if (thread.group?.projectKey && !groupProjectKeys.has(thread.group.id))
+      groupProjectKeys.set(thread.group.id, thread.group.projectKey);
   }
   for (const [section, threads] of sections) {
     for (const [groupId, members] of threadGroups(threads)) {
       const keys = members.map((t) => scopedThreadKey(scopeThreadRef(t.environmentId, t.id)));
       const id = `group:${section}:${groupId}`;
-      const group = members[0]!.group!;
+      const baseGroup = stripThreadGroupTag(members[0]!.group!);
       const icon = groupIcons.get(groupId);
+      const projectKey = baseGroup.projectKey ?? groupProjectKeys.get(groupId);
       const outline = {
         id,
-        group: icon ? { ...group, icon } : group,
+        group: {
+          ...baseGroup,
+          ...(icon ? { icon } : {}),
+          ...(projectKey ? { projectKey } : {}),
+        },
         section,
         members,
         partial:
