@@ -15,6 +15,7 @@ import {
 import { cn } from "~/lib/utils";
 import {
   Menu,
+  MenuGroup,
   MenuGroupLabel,
   MenuItem,
   MenuPopup,
@@ -134,48 +135,53 @@ export function ActiveSessionsHeader({
               <span className="max-w-20 truncate">{activeSortLabel}</span>
             </SharedTooltipTrigger>
             <MenuPopup side="bottom" align="end">
-              <MenuGroupLabel>
-                <T>Sort active sessions</T>
-              </MenuGroupLabel>
-              <MenuRadioGroup
-                value={sortOrder}
-                onValueChange={(value) => {
-                  if (value === "lastUsed" || value === "manual" || value === "newest") {
-                    onSortOrderChange(value);
-                  }
-                }}
-              >
-                <MenuRadioItem value="lastUsed" closeOnClick>
-                  <span className="flex items-center gap-2">
-                    <ClockIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span className="min-w-0 flex-1 truncate">
-                      <T context="active sessions sort option">Last used</T>
+              <MenuGroup>
+                <MenuGroupLabel>
+                  <T>Sort active sessions</T>
+                </MenuGroupLabel>
+                <MenuRadioGroup
+                  value={sortOrder}
+                  onValueChange={(value) => {
+                    if (value === "lastUsed" || value === "manual" || value === "newest") {
+                      onSortOrderChange(value);
+                    }
+                  }}
+                >
+                  <MenuRadioItem value="lastUsed" closeOnClick>
+                    <span className="flex items-center gap-2">
+                      <ClockIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+                      <span className="min-w-0 flex-1 truncate">
+                        <T context="active sessions sort option">Last used</T>
+                      </span>
+                      <MenuRadioItemIndicator />
                     </span>
-                    <MenuRadioItemIndicator />
-                  </span>
-                </MenuRadioItem>
-                <MenuRadioItem value="manual" closeOnClick>
-                  <span className="flex items-center gap-2">
-                    <GripVerticalIcon
-                      aria-hidden
-                      className="size-3.5 shrink-0 text-muted-foreground"
-                    />
-                    <span className="min-w-0 flex-1 truncate">
-                      <T context="active sessions sort option">Manual</T>
+                  </MenuRadioItem>
+                  <MenuRadioItem value="manual" closeOnClick>
+                    <span className="flex items-center gap-2">
+                      <GripVerticalIcon
+                        aria-hidden
+                        className="size-3.5 shrink-0 text-muted-foreground"
+                      />
+                      <span className="min-w-0 flex-1 truncate">
+                        <T context="active sessions sort option">Manual</T>
+                      </span>
+                      <MenuRadioItemIndicator />
                     </span>
-                    <MenuRadioItemIndicator />
-                  </span>
-                </MenuRadioItem>
-                <MenuRadioItem value="newest" closeOnClick>
-                  <span className="flex items-center gap-2">
-                    <CalendarIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span className="min-w-0 flex-1 truncate">
-                      <T context="active sessions sort option">Newest</T>
+                  </MenuRadioItem>
+                  <MenuRadioItem value="newest" closeOnClick>
+                    <span className="flex items-center gap-2">
+                      <CalendarIcon
+                        aria-hidden
+                        className="size-3.5 shrink-0 text-muted-foreground"
+                      />
+                      <span className="min-w-0 flex-1 truncate">
+                        <T context="active sessions sort option">Newest</T>
+                      </span>
+                      <MenuRadioItemIndicator />
                     </span>
-                    <MenuRadioItemIndicator />
-                  </span>
-                </MenuRadioItem>
-              </MenuRadioGroup>
+                  </MenuRadioItem>
+                </MenuRadioGroup>
+              </MenuGroup>
             </MenuPopup>
           </Menu>
 
@@ -221,37 +227,51 @@ export function ActiveSessionsHeader({
               <ArchiveIcon aria-hidden className="size-3.5" />
             </SharedTooltipTrigger>
             <MenuPopup side="bottom" align="end">
-              <MenuGroupLabel>
-                <T>Inactive &amp; archived</T>
-              </MenuGroupLabel>
-              <MenuItem onClick={onOpenArchived}>
-                <ArchiveIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-                <span className="min-w-0 flex-1 truncate">
-                  <T>Archived threads</T>
-                </span>
-              </MenuItem>
-              {settledCount > 0 || snoozedCount > 0 ? <MenuSeparator /> : null}
-              {settledCount > 0 ? (
-                <MenuItem onClick={onToggleSettled}>
-                  <CheckCheckIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+              <MenuGroup>
+                <MenuGroupLabel>
+                  <T>Inactive &amp; archived</T>
+                </MenuGroupLabel>
+                <MenuItem onClick={onOpenArchived}>
+                  <ArchiveIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
                   <span className="min-w-0 flex-1 truncate">
-                    {settledExpanded ? <T>Hide settled</T> : <T>Show settled</T>}
-                  </span>
-                  <span className="ml-2 text-2xs tabular-nums text-muted-foreground">
-                    {settledCount}
+                    <T>Archived threads</T>
                   </span>
                 </MenuItem>
-              ) : null}
-              {snoozedCount > 0 ? (
-                <MenuItem onClick={onToggleSnoozed}>
-                  <AlarmClockIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-                  <span className="min-w-0 flex-1 truncate">
-                    {snoozedExpanded ? <T>Hide snoozed</T> : <T>Show snoozed</T>}
-                  </span>
-                  <span className="ml-2 text-2xs tabular-nums text-muted-foreground">
-                    {snoozedCount}
-                  </span>
-                </MenuItem>
+              </MenuGroup>
+              {settledCount > 0 || snoozedCount > 0 ? (
+                <>
+                  <MenuSeparator />
+                  <MenuGroup>
+                    {settledCount > 0 ? (
+                      <MenuItem onClick={onToggleSettled}>
+                        <CheckCheckIcon
+                          aria-hidden
+                          className="size-3.5 shrink-0 text-muted-foreground"
+                        />
+                        <span className="min-w-0 flex-1 truncate">
+                          {settledExpanded ? <T>Hide settled</T> : <T>Show settled</T>}
+                        </span>
+                        <span className="ml-2 text-2xs tabular-nums text-muted-foreground">
+                          {settledCount}
+                        </span>
+                      </MenuItem>
+                    ) : null}
+                    {snoozedCount > 0 ? (
+                      <MenuItem onClick={onToggleSnoozed}>
+                        <AlarmClockIcon
+                          aria-hidden
+                          className="size-3.5 shrink-0 text-muted-foreground"
+                        />
+                        <span className="min-w-0 flex-1 truncate">
+                          {snoozedExpanded ? <T>Hide snoozed</T> : <T>Show snoozed</T>}
+                        </span>
+                        <span className="ml-2 text-2xs tabular-nums text-muted-foreground">
+                          {snoozedCount}
+                        </span>
+                      </MenuItem>
+                    ) : null}
+                  </MenuGroup>
+                </>
               ) : null}
             </MenuPopup>
           </Menu>
