@@ -39,8 +39,8 @@ export type ThreadActionMenuId =
   | "archive"
   | "delete";
 
-/** `group` opens the dialog. `group:<id>` joins that group. `groups` is the submenu itself. */
-export type GroupMenuId = "groups" | "group" | `group:${string}` | "ungroup";
+/** `group` opens the dialog. `group:<id>` joins that group. `groups` is the submenu itself. `group-tag` edits the thread's tag inside its group. */
+export type GroupMenuId = "groups" | "group" | `group:${string}` | "group-tag" | "ungroup";
 
 export type DraftActionMenuId =
   | "copy"
@@ -114,6 +114,10 @@ export interface ThreadActionMenuState {
   /** False where no inline title editor is rendered, such as sidebar search results. */
   readonly canRename?: boolean;
   readonly grouped?: boolean;
+  /** The project name that owns this thread's grouping. */
+  readonly groupProjectName?: string;
+  /** Current per-thread tag when inside a group. */
+  readonly groupTag?: string | null;
   /** The groups this thread can join. */
   readonly groups?: ReadonlyArray<ThreadGroup>;
   readonly branch: string | null;
@@ -152,7 +156,7 @@ export interface ThreadActionMenuState {
  */
 export type SidebarThreadMenuState = Omit<
   ThreadActionMenuState,
-  "canFind" | "autoSettleEnabled" | "groups" | "supports"
+  "canFind" | "autoSettleEnabled" | "supports"
 > & {
   readonly supports: Omit<ThreadActionMenuState["supports"], "autoSettleOptOut">;
   /** Delete asks first only while the confirm setting is on, so only then does it read Delete…. */
@@ -212,23 +216,37 @@ export function buildGroupMenuItems(
   state: {
     readonly grouped: boolean;
     readonly groups: ReadonlyArray<ThreadGroup>;
+    readonly projectName?: string;
+    readonly groupTag?: string | null;
     readonly disabled?: boolean;
   },
   resolve: MessageResolver = mSource,
 ): ReadonlyArray<ContextMenuItem<GroupMenuId>> {
-  const { grouped, groups } = state;
+  const { grouped, groups, projectName, groupTag } = state;
   const lock = state.disabled ? { disabled: true } : {};
+  const createLabel = projectName
+    ? resolve(msg`New "${{ project: projectName }}" group…`)
+    : resolve(msg("New group…"));
+  const singleCreateLabel = grouped
+    ? resolve(msg("Move to group…"))
+    : projectName
+      ? resolve(msg`Group in "${{ project: projectName }}"…`)
+      : resolve(msg("Add to group…"));
   return [
     groups.length === 0
       ? {
           id: "group",
-          label: grouped ? resolve(msg("Move to group…")) : resolve(msg("Add to group…")),
+          label: singleCreateLabel,
           icon: "list-tree",
           ...lock,
         }
       : {
           id: "groups",
-          label: grouped ? resolve(msg("Move to group")) : resolve(msg("Add to group")),
+          label: grouped
+            ? resolve(msg("Move to group"))
+            : projectName
+              ? resolve(msg`Group in "${{ project: projectName }}"`)
+              : resolve(msg("Add to group")),
           icon: "list-tree",
           ...lock,
           children: [
@@ -237,11 +255,22 @@ export function buildGroupMenuItems(
               label: group.name,
               ...lock,
             })),
-            { id: "group", label: resolve(msg("New group…")), separatorBefore: true, ...lock },
+            { id: "group", label: createLabel, separatorBefore: true, ...lock },
           ],
         },
     ...(grouped
       ? [
+          ...(groupTag !== undefined
+            ? [
+                {
+                  id: "group-tag" as const,
+                  label: groupTag
+                    ? resolve(msg`Edit tag ("${{ tag: groupTag }}")…`)
+                    : resolve(msg("Set tag…")),
+                  ...lock,
+                },
+              ]
+            : []),
           {
             id: "ungroup" as const,
             label: resolve(msg("Remove from group")),
@@ -420,15 +449,15 @@ export function buildSidebarThreadMenuItems(
   ];
   const organize: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
     ...(state.grouped !== undefined
-      ? [
+      ? buildGroupMenuItems(
           {
-            id: "group" as const,
-            label: state.grouped ? resolve(msg("Move to group…")) : resolve(msg("Add to group…")),
+            grouped: state.grouped,
+            groups: state.groups ?? [],
+            ...(state.groupProjectName ? { projectName: state.groupProjectName } : {}),
+            groupTag: state.groupTag ?? null,
           },
-          ...(state.grouped
-            ? [{ id: "ungroup" as const, label: resolve(msg("Remove from group")) }]
-            : []),
-        ]
+          resolve,
+        )
       : []),
     ...(state.canMoveWorkspace
       ? [

@@ -1,7 +1,15 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
-import { createThreadGroupDestinationsCache, threadGroupDestinations } from "./threadGroups.ts";
+import {
+  createListedThreadGroupsCache,
+  createThreadGroupDestinationsCache,
+  filterProjectMatchingGroups,
+  resolveThreadProjectGroupIdentity,
+  stripThreadGroupTag,
+  threadGroupDestinations,
+  threadGroupTag,
+} from "./threadGroups.ts";
 
 describe("threadGroupDestinations", () => {
   it("offers a new thread only where one can start, and names machines when they differ", () => {
@@ -67,5 +75,71 @@ describe("threadGroupDestinations", () => {
     expect(second("B").map((destination) => destination.projectLabel)).toEqual(["Project docs"]);
     // Archived members offer no destination.
     expect(read({ ...options, threads: [member("A", "web", "2026-01-01")] })("A")).toEqual([]);
+  });
+});
+
+describe("project-scoped thread groups and per-thread tags", () => {
+  it("normalizes and strips per-thread tags when listing or sharing groups", () => {
+    expect(threadGroupTag("  Backend  API \n")).toBe("Backend API");
+    expect(threadGroupTag("   ")).toBeNull();
+    expect(threadGroupTag("a".repeat(40))).toHaveLength(32);
+
+    const stripped = stripThreadGroupTag({
+      id: "grp-1",
+      name: "limes",
+      projectKey: "github.com/alpefe/limes",
+      tag: "Backend",
+    });
+    expect(stripped).toEqual({
+      id: "grp-1",
+      name: "limes",
+      projectKey: "github.com/alpefe/limes",
+    });
+
+    const readListed = createListedThreadGroupsCache();
+    const listed = readListed([
+      {
+        group: { id: "grp-1", name: "limes", projectKey: "github.com/alpefe/limes", tag: "UI" },
+        archivedAt: null,
+        settledOverride: null,
+      },
+    ]);
+    expect(listed).toEqual([{ id: "grp-1", name: "limes", projectKey: "github.com/alpefe/limes" }]);
+  });
+
+  it("resolves project grouping identity and filters existing groups to the matching project", () => {
+    const local = EnvironmentId.make("local");
+    const projectId = ProjectId.make("proj-limes");
+    const identity = resolveThreadProjectGroupIdentity({
+      thread: {
+        environmentId: local,
+        projectId,
+        title: "Sprint 26",
+        detectedProjects: [
+          {
+            key: "github.com/alpefe/limes",
+            name: "limes",
+            path: "/repos/limes",
+            provider: "github",
+            isPrimary: true,
+          },
+        ],
+      },
+      project: null,
+    });
+    expect(identity).toEqual({
+      projectKey: "github.com/alpefe/limes",
+      projectName: "limes",
+    });
+
+    const matched = filterProjectMatchingGroups(
+      [
+        { id: "g-1", name: "limes", projectKey: "github.com/alpefe/limes" },
+        { id: "g-2", name: "limes" },
+        { id: "g-3", name: "t3code", projectKey: "github.com/alpefe/t3code" },
+      ],
+      identity,
+    );
+    expect(matched.map((g) => g.id)).toEqual(["g-1", "g-2"]);
   });
 });

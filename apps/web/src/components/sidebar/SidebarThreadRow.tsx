@@ -958,6 +958,7 @@ type SidebarThreadRowProps = {
   onPin?: ((threadRef: ScopedThreadRef) => void) | undefined;
   onUnpin: (threadRef: ScopedThreadRef) => void;
   onAcknowledgeWoke: (threadRef: ScopedThreadRef, visitedAt: string) => void;
+  onEditGroupTag?: ((thread: SidebarThreadSummary) => void) | undefined;
   onFileDropThreads?: ((threadRef: ScopedThreadRef, files: File[]) => void) | undefined;
   /** A sample row in the layout editor: no live git, pull request or issue lookups, no hover card. */
   preview?: boolean | undefined;
@@ -2366,6 +2367,37 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             )}
             {outline && shows("projectIcon") ? projectFavicon : null}
             {draftIndicator}
+            {outline && thread.group?.tag ? (
+              props.onEditGroupTag && !props.preview ? (
+                <SharedTooltipTrigger
+                  render={
+                    <button
+                      type="button"
+                      data-slot="thread-group-tag"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        props.onEditGroupTag?.(thread);
+                      }}
+                      onPointerDown={handleActionPointerDown}
+                      className="inline-flex max-w-24 shrink-0 cursor-pointer items-center truncate rounded-full border border-sidebar-border/80 bg-muted/70 px-1.5 py-px text-3xs font-medium leading-tight text-sidebar-foreground/85 transition-colors hover:bg-sidebar-row-active hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      dir={textDirection(thread.group.tag)}
+                    />
+                  }
+                  label={<T>Edit tag</T>}
+                  side="top"
+                >
+                  <span className="truncate">{thread.group.tag}</span>
+                </SharedTooltipTrigger>
+              ) : (
+                <span
+                  data-slot="thread-group-tag"
+                  className="inline-flex max-w-24 shrink-0 items-center truncate rounded-full border border-sidebar-border/80 bg-muted/70 px-1.5 py-px text-3xs font-medium leading-tight text-sidebar-foreground/85"
+                  dir={textDirection(thread.group.tag)}
+                >
+                  <span className="truncate">{thread.group.tag}</span>
+                </span>
+              )
+            ) : null}
             {title}
             {outline ? (
               // The title keeps most of the line: a long machine name truncates first.

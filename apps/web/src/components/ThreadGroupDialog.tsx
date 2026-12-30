@@ -5,16 +5,20 @@ import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
+  filterProjectMatchingGroups,
   searchableThreadGroups,
+  stripThreadGroupTag,
   threadGroupName,
   threadGroupSearch,
+  threadGroupTag,
+  type ThreadProjectGroupIdentity,
 } from "@t3tools/client-runtime/state/thread-groups";
 import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
-import { T, useGT, useMessages } from "gt-react";
-import { ListTreeIcon } from "lucide-react";
+import { T, useGT, useMessages, Var } from "gt-react";
+import { FolderGit2Icon, ListTreeIcon, TagIcon, XIcon } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
 import { create } from "zustand";
 
@@ -44,7 +48,13 @@ const GroupIconEditor = lazy(() => import("./ThreadGroupIconEditor"));
 
 type Thread = EnvironmentThreadShell;
 type Request =
-  | { kind: "add"; threads: readonly Thread[] }
+  | {
+      kind: "add";
+      threads: readonly Thread[];
+      projectKey?: string | undefined;
+      projectName?: string | undefined;
+    }
+  | { kind: "tag"; thread: Thread; group: ThreadGroup }
   | { kind: "rename" | "dissolve"; threads: readonly Thread[]; group: ThreadGroup };
 
 const useRequest = create<{ request: (Request & { key: string }) | null }>(() => ({
@@ -79,12 +89,17 @@ export function ungrouped(threads: readonly Thread[]): GroupChange[] {
  * of them.
  * Null when a thread's machine has Thread groups off, so the menu has no group items.
  */
-export function joinableGroups(threads: readonly Thread[]): ThreadGroup[] | null {
+export function joinableGroups(
+  threads: readonly Thread[],
+  projectIdentity?: ThreadProjectGroupIdentity | null,
+): ThreadGroup[] | null {
   if (!threads.every((thread) => readEnvironmentThreadGroupsEnabled(thread.environmentId)))
     return null;
-  return appAtomRegistry
+  const allJoinable = appAtomRegistry
     .get(environmentThreadShells.listedThreadGroupsAtom)
-    .filter((group) => threads.some((thread) => thread.group?.id !== group.id));
+    .filter((group) => threads.some((thread) => thread.group?.id !== group.id))
+    .map(stripThreadGroupTag);
+  return projectIdentity ? filterProjectMatchingGroups(allJoinable, projectIdentity) : allJoinable;
 }
 
 /**
@@ -190,6 +205,7 @@ const pendingThreadsAtom = Atom.family((failed: readonly PendingThread[]) =>
 
 function ThreadGroupDialog({ request, close }: { request: Request; close: () => void }) {
   const gt = useGT();
+  const isTagMode = request.kind === "tag";
   const listedGroups = useAtomValue(
     request.kind === "add" ? searchableGroupsAtom : EMPTY_SEARCHABLE_GROUPS_ATOM,
   );
@@ -198,7 +214,24 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
       ? visibleGroupMemberCountAtom(request.group.id)
       : ZERO_MEMBER_COUNT_ATOM,
   );
-  const [name, setName] = useState(request.kind === "rename" ? request.group.name : "");
+  const lockedProjectIdentity: ThreadProjectGroupIdentity | null =
+    request.kind === "add" && request.projectName && request.projectKey
+      ? { projectKey: request.projectKey, projectName: request.projectName }
+      : null;
+  const [name, setName] = useState(
+    request.kind === "rename"
+      ? request.group.name
+      : request.kind === "add"
+        ? (request.projectName ?? "")
+        : "",
+  );
+  const [tagInput, setTagInput] = useState(
+    request.kind === "tag"
+      ? (request.group.tag ?? "")
+      : request.kind === "add" && request.threads.length === 1
+        ? (request.threads[0]?.group?.tag ?? "")
+        : "",
+  );
   // The heading may miss the icon when a filter hides the member that holds it.
   const [icon, setIcon] = useState<ThreadGroup["icon"] | null>(() =>
     request.kind === "rename"
@@ -215,23 +248,64 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
   const [failedThreads, setFailedThreads] = useState<readonly PendingThread[]>([]);
   const pending = useAtomValue(pendingThreadsAtom(failedThreads));
   const pendingThreads =
-    pending.length > 0 ? pending.map((entry) => entry.thread) : request.threads;
+    pending.length > 0
+      ? pending.map((entry) => entry.thread)
+      : request.kind === "tag"
+        ? [request.thread]
+        : request.threads;
   const [created, setCreated] = useState<readonly ThreadGroup[]>([]);
   const retryGroups = useAtomValue(createdGroupsAtom(created));
   const setGroups = useSetThreadGroups();
   const removing = request.kind === "dissolve";
-  const groupName = threadGroupName(name);
+  const groupName = threadGroupName(
+    lockedProjectIdentity ? lockedProjectIdentity.projectName : name,
+  );
+  const normalizedTag = threadGroupTag(tagInput);
+  const projectScopedGroups = lockedProjectIdentity
+    ? groups.filter(
+        (entry) => filterProjectMatchingGroups([entry.group], lockedProjectIdentity).length > 0,
+      )
+    : groups;
+  const joinableOfferedGroups = projectScopedGroups.filter((entry) =>
+    pendingThreads.some((thread) => thread.group?.id !== entry.group.id),
+  );
+  const memberCountByGroupId = new Map<string, number>();
+  if (request.kind === "add") {
+    for (const shell of readThreadShells()) {
+      if (shell.archivedAt !== null || !shell.group) continue;
+      memberCountByGroupId.set(shell.group.id, (memberCountByGroupId.get(shell.group.id) ?? 0) + 1);
+    }
+  }
+  const siblingTags =
+    request.kind === "tag"
+      ? [
+          ...new Set(
+            readThreadShells()
+              .filter(
+                (shell) =>
+                  shell.archivedAt === null &&
+                  shell.group?.id === request.group.id &&
+                  shell.group.tag,
+              )
+              .map((shell) => shell.group!.tag!),
+          ),
+        ]
+      : [];
   // Only groups created by this dialog can be retried outside the list of offered groups.
-  const namedGroup =
-    groups.find((g) => g.lowercaseName === groupName?.toLowerCase())?.group ??
-    retryGroups.find((g) => g.name === groupName);
-  const matchesSearch = threadGroupSearch(groupName ?? "");
+  const namedGroup = lockedProjectIdentity
+    ? retryGroups.find((g) => g.name === groupName)
+    : (groups.find((g) => g.lowercaseName === groupName?.toLowerCase())?.group ??
+      retryGroups.find((g) => g.name === groupName));
+  const matchesSearch = lockedProjectIdentity ? () => true : threadGroupSearch(groupName ?? "");
 
-  const apply = async (target: ThreadGroup | null) => {
+  const apply = async (
+    target: ThreadGroup | null,
+    opts?: { readonly applyTag?: string | null },
+  ) => {
     setBusy(true);
     // A rename or ungroup covers every member, including threads a filter or the archive hides.
     const targets =
-      request.kind === "add"
+      request.kind === "add" || request.kind === "tag"
         ? pendingThreads
         : readThreadShells().filter((thread) => thread.group?.id === request.group.id);
     // A thread may move away and back while another server is still saving.
@@ -245,11 +319,35 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
       target &&
       !groups.some((g) => g.group.id === target.id) &&
       !retryGroups.some((g) => g.id === target.id)
-        ? createdGroupsAtom([target, ...retryGroups])
+        ? createdGroupsAtom([stripThreadGroupTag(target), ...retryGroups])
         : undefined;
     const releaseCreated = creating && appAtomRegistry.mount(creating);
     const release = appAtomRegistry.mount(attempt);
-    const failed = await setGroups(targets.map((thread) => ({ thread, group: target })));
+    const changes: GroupChange[] = targets.map((thread) => {
+      if (target === null) return { thread, group: null };
+      if (request.kind === "rename") {
+        // Preserve each member's personal tag and projectKey when renaming the group.
+        const preservedTag = thread.group?.tag;
+        const preservedProjectKey = target.projectKey ?? thread.group?.projectKey;
+        return {
+          thread,
+          group: {
+            ...stripThreadGroupTag(target),
+            ...(preservedProjectKey ? { projectKey: preservedProjectKey } : {}),
+            ...(preservedTag ? { tag: preservedTag } : {}),
+          },
+        };
+      }
+      const nextTag = opts && "applyTag" in opts ? opts.applyTag : normalizedTag;
+      return {
+        thread,
+        group: {
+          ...stripThreadGroupTag(target),
+          ...(nextTag ? { tag: nextTag } : {}),
+        },
+      };
+    });
+    const failed = await setGroups(changes);
     const duringSave = appAtomRegistry.get(attempt);
     const observed = creating && appAtomRegistry.get(creating);
     releaseCreated?.();
@@ -278,16 +376,38 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
     setBusy(false);
   };
 
-  const title =
-    request.kind === "rename" ? gt`Edit group` : removing ? gt`Ungroup threads` : gt`Add to group`;
+  const title = isTagMode
+    ? request.group.tag
+      ? gt`Edit thread tag`
+      : gt`Set thread tag`
+    : request.kind === "rename"
+      ? gt`Edit group`
+      : removing
+        ? gt`Ungroup threads`
+        : lockedProjectIdentity
+          ? gt`Group in ${{ project: lockedProjectIdentity.projectName }}`
+          : gt`Add to group`;
   const submit = () => {
     if (busy) return;
+    if (isTagMode) {
+      void apply(stripThreadGroupTag(request.group), { applyTag: normalizedTag });
+      return;
+    }
     if (removing) return void apply(null);
     if (groupName === null || icon === null) return;
     void apply(
       request.kind === "rename"
-        ? { id: request.group.id, name: groupName, ...(icon ? { icon } : {}) }
-        : (namedGroup ?? { id: randomUUID(), name: groupName }),
+        ? {
+            id: request.group.id,
+            name: groupName,
+            ...(icon ? { icon } : {}),
+            ...(request.group.projectKey ? { projectKey: request.group.projectKey } : {}),
+          }
+        : (namedGroup ?? {
+            id: randomUUID(),
+            name: groupName,
+            ...(lockedProjectIdentity ? { projectKey: lockedProjectIdentity.projectKey } : {}),
+          }),
     );
   };
   return (
@@ -308,7 +428,7 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
           <DialogHeader>
             <DialogTitle>
               <span className="flex items-center gap-2">
-                <ListTreeIcon className="size-4" />
+                {isTagMode ? <TagIcon className="size-4" /> : <ListTreeIcon className="size-4" />}
                 {title}
               </span>
             </DialogTitle>
@@ -319,6 +439,19 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
             ) : request.kind === "rename" ? (
               <DialogDescription>
                 <T>Change the group's name, icon, and color.</T>
+              </DialogDescription>
+            ) : isTagMode ? (
+              <DialogDescription>
+                <T>
+                  Tag for this thread inside <Var>{request.group.name}</Var>.
+                </T>
+              </DialogDescription>
+            ) : lockedProjectIdentity ? (
+              <DialogDescription>
+                <T>
+                  Group threads under <Var>{lockedProjectIdentity.projectName}</Var>, or join an
+                  existing group for this project.
+                </T>
               </DialogDescription>
             ) : null}
           </DialogHeader>
@@ -334,54 +467,129 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
                   count={memberCount}
                 />
               </Suspense>
+            ) : isTagMode ? (
+              <div className="flex flex-col gap-3">
+                <Input
+                  aria-label={gt`Thread tag`}
+                  autoFocus
+                  placeholder={gt`e.g. Backend, UI, Fix`}
+                  value={tagInput}
+                  maxLength={32}
+                  onChange={(event) => setTagInput(event.target.value)}
+                />
+                {siblingTags.length > 0 ? (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {siblingTags.map((suggestion) => (
+                      <button
+                        key={suggestion}
+                        type="button"
+                        onClick={() => setTagInput(suggestion)}
+                        className="inline-flex cursor-pointer items-center rounded-full border border-border/70 bg-muted/60 px-2 py-0.5 text-2xs font-medium text-foreground/85 transition-colors hover:bg-accent"
+                      >
+                        {suggestion}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
             ) : removing ? null : (
-              <Input
-                aria-label={gt`Group name`}
-                autoFocus
-                placeholder={gt`Group name`}
-                value={name}
-                maxLength={80}
-                onChange={(event) => setName(event.target.value)}
-              />
-            )}
-            {request.kind === "add" && groups.length > 0 ? (
-              <div className="mt-3 flex flex-col">
-                {groups
-                  .filter(
-                    (g) =>
-                      pendingThreads.some((t) => t.group?.id !== g.group.id) && matchesSearch(g),
-                  )
-                  .map(({ group: g }) => (
-                    <button
-                      key={g.id}
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void apply(g)}
-                      className="flex h-9 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-accent"
+              <div className="flex flex-col gap-3">
+                {lockedProjectIdentity ? (
+                  <div className="flex items-center gap-2 rounded-md border border-border/70 bg-muted/40 px-2.5 py-2 text-sm">
+                    <FolderGit2Icon className="size-4 shrink-0 text-muted-foreground" />
+                    <span
+                      className="min-w-0 flex-1 truncate font-medium text-foreground"
+                      dir={textDirection(lockedProjectIdentity.projectName)}
                     >
-                      <ThreadGroupIcon
-                        icon={g.icon}
-                        className="size-4 shrink-0 text-muted-foreground"
-                      />
-                      <span className="truncate" dir={textDirection(g.name)}>
-                        {g.name}
-                      </span>
-                    </button>
-                  ))}
+                      {lockedProjectIdentity.projectName}
+                    </span>
+                    <span className="shrink-0 text-2xs text-muted-foreground">
+                      <T>Project group</T>
+                    </span>
+                  </div>
+                ) : (
+                  <Input
+                    aria-label={gt`Group name`}
+                    autoFocus
+                    placeholder={gt`Group name`}
+                    value={name}
+                    maxLength={80}
+                    onChange={(event) => setName(event.target.value)}
+                  />
+                )}
+                <div className="flex flex-col gap-1">
+                  <label className="text-xs font-medium text-muted-foreground">
+                    <T>Thread tag (optional)</T>
+                  </label>
+                  <Input
+                    aria-label={gt`Thread tag (optional)`}
+                    autoFocus={lockedProjectIdentity !== null}
+                    placeholder={gt`e.g. Backend, UI, Cron`}
+                    value={tagInput}
+                    maxLength={32}
+                    onChange={(event) => setTagInput(event.target.value)}
+                  />
+                </div>
+              </div>
+            )}
+            {request.kind === "add" && joinableOfferedGroups.length > 0 ? (
+              <div className="mt-3 flex flex-col gap-1">
+                <div className="px-1 text-2xs font-medium text-muted-foreground">
+                  <T>Existing groups</T>
+                </div>
+                {joinableOfferedGroups
+                  .filter((g) => matchesSearch(g))
+                  .map(({ group: g }) => {
+                    const count = memberCountByGroupId.get(g.id) ?? 0;
+                    return (
+                      <button
+                        key={g.id}
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void apply(g)}
+                        className="flex h-9 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-accent"
+                      >
+                        <ThreadGroupIcon
+                          icon={g.icon}
+                          className="size-4 shrink-0 text-muted-foreground"
+                        />
+                        <span className="min-w-0 flex-1 truncate" dir={textDirection(g.name)}>
+                          {g.name}
+                        </span>
+                        {count > 0 ? (
+                          <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
+                            {count}
+                          </span>
+                        ) : null}
+                      </button>
+                    );
+                  })}
               </div>
             ) : null}
           </DialogPanel>
           <DialogFooter>
+            {isTagMode && request.group.tag ? (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={busy}
+                onClick={() => void apply(stripThreadGroupTag(request.group), { applyTag: null })}
+                className="mr-auto"
+              >
+                <XIcon className="size-3.5" />
+                <T>Remove tag</T>
+              </Button>
+            ) : null}
             <Button type="button" variant="outline" disabled={busy} onClick={close}>
               <T>Cancel</T>
             </Button>
             <Button
               type="submit"
-              disabled={busy || (!removing && (groupName === null || icon === null))}
+              disabled={busy || (!removing && !isTagMode && (groupName === null || icon === null))}
             >
               {removing
                 ? title
-                : request.kind === "rename"
+                : isTagMode || request.kind === "rename"
                   ? gt`Save`
                   : namedGroup
                     ? gt`Add to group`

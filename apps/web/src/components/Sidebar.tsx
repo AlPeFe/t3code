@@ -56,6 +56,8 @@ import {
 import { activeSortKeys, sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
 import {
   pinnedThreadsByGroup,
+  resolveThreadProjectGroupIdentity,
+  stripThreadGroupTag,
   threadGroupDestinations,
   threadGroupPinTargets,
 } from "@t3tools/client-runtime/state/thread-groups";
@@ -3168,7 +3170,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         selectedThreads[0]!.environmentId,
         messages,
       );
-      const groups = joinableGroups(selectedThreads);
+      const selectionIdentities = selectedThreads.map((t) =>
+        resolveThreadProjectGroupIdentity({
+          thread: t,
+          project: projectByKey.get(`${t.environmentId}:${t.projectId}`) ?? null,
+          projectDisplayName:
+            projectDisplayNameByKey.get(`${t.environmentId}:${t.projectId}`) ?? null,
+        }),
+      );
+      const sharedSelectionIdentity =
+        selectionIdentities.length > 0 &&
+        selectionIdentities.every((id) => id.projectKey === selectionIdentities[0]!.projectKey)
+          ? selectionIdentities[0]!
+          : null;
+      const groups = joinableGroups(selectedThreads, sharedSelectionIdentity);
       const clicked = await settlePromise(() =>
         api.contextMenu.show(
           // Same groups as the single-thread menu: status, edit and organize, remove.
@@ -3230,6 +3245,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     {
                       grouped: selectedThreads.some((thread) => thread.group),
                       groups,
+                      ...(sharedSelectionIdentity
+                        ? { projectName: sharedSelectionIdentity.projectName }
+                        : {}),
                       disabled: !canOperateThreads(selectedThreads),
                     },
                     messages,
@@ -3270,15 +3288,26 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       )
         return;
       // Read again: a group can be renamed or removed while the menu is open.
-      const joined = joinableGroups(selectedThreads)?.find(
+      const joined = joinableGroups(selectedThreads, sharedSelectionIdentity)?.find(
         (g) => clicked.value === `group:${g.id}`,
       );
       if (joined || clicked.value === "group" || clicked.value === "ungroup") {
         clearSelection();
         if (joined)
-          void setThreadGroups(selectedThreads.map((thread) => ({ thread, group: joined })));
+          void setThreadGroups(
+            selectedThreads.map((thread) => ({ thread, group: stripThreadGroupTag(joined) })),
+          );
         else if (clicked.value === "group")
-          openThreadGroupDialog({ kind: "add", threads: selectedThreads });
+          openThreadGroupDialog({
+            kind: "add",
+            threads: selectedThreads,
+            ...(sharedSelectionIdentity
+              ? {
+                  projectKey: sharedSelectionIdentity.projectKey,
+                  projectName: sharedSelectionIdentity.projectName,
+                }
+              : {}),
+          });
         else void setThreadGroups(ungrouped(selectedThreads));
         return;
       }
@@ -3496,6 +3525,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           thread.environmentId,
           messages,
         );
+        const threadProjectIdentity = resolveThreadProjectGroupIdentity({
+          thread,
+          project: projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null,
+          projectDisplayName:
+            projectDisplayNameByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null,
+        });
+        const threadJoinableGroups = joinableGroups([thread], threadProjectIdentity);
         // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
         const wasPoppedOut = isThreadPoppedOut(threadRef);
         const clicked = await settlePromise(() =>
@@ -3507,8 +3543,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   AuthOrchestrationOperateScope,
                 ),
                 canTriage: threadTriagePermitted(threadRef.environmentId),
-                ...(readEnvironmentThreadGroupsEnabled(thread.environmentId)
-                  ? { grouped: !!thread.group }
+                ...(threadJoinableGroups !== null
+                  ? {
+                      grouped: !!thread.group,
+                      groups: threadJoinableGroups,
+                      groupProjectName: threadProjectIdentity.projectName,
+                      groupTag: thread.group?.tag ?? null,
+                    }
                   : {}),
                 branch: thread.branch ?? null,
                 isPinned,
@@ -3569,9 +3610,28 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           if (preset) attemptSnooze(threadRef, preset);
           return;
         }
+        if (clicked.value?.startsWith("group:")) {
+          const joined = joinableGroups([thread], threadProjectIdentity)?.find(
+            (g) => clicked.value === `group:${g.id}`,
+          );
+          if (joined) {
+            void setThreadGroups([{ thread, group: stripThreadGroupTag(joined) }]);
+          }
+          return;
+        }
         switch (clicked.value) {
           case "group":
-            openThreadGroupDialog({ kind: "add", threads: [thread] });
+            openThreadGroupDialog({
+              kind: "add",
+              threads: [thread],
+              projectKey: threadProjectIdentity.projectKey,
+              projectName: threadProjectIdentity.projectName,
+            });
+            return;
+          case "group-tag":
+            if (thread.group) {
+              openThreadGroupDialog({ kind: "tag", thread, group: thread.group });
+            }
             return;
           case "ungroup":
             void setThreadGroups(ungrouped([thread]));
@@ -4261,6 +4321,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           onPin={attemptPinStable}
                           onUnpin={attemptUnpin}
                           onAcknowledgeWoke={acknowledgeWoke}
+                          onEditGroupTag={
+                            thread.group
+                              ? (target) => {
+                                  if (target.group) {
+                                    openThreadGroupDialog({
+                                      kind: "tag",
+                                      thread: target,
+                                      group: target.group,
+                                    });
+                                  }
+                                }
+                              : undefined
+                          }
                           onFileDropThreads={handleFileDrop}
                         />
                       );
@@ -4289,10 +4362,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         const outline = groupOutlines.get(item.key);
                         if (!outline) continue;
                         const pinTargets = groupPinTargets(outline);
+                        const groupLeadMember = outline.members[0];
+                        const groupProject = groupLeadMember
+                          ? (projectByKey.get(
+                              `${groupLeadMember.environmentId}:${groupLeadMember.projectId}`,
+                            ) ?? null)
+                          : null;
                         items.push(
                           <SidebarThreadGroup
                             key={outline.id}
                             outline={outline}
+                            project={groupProject}
                             tint={groupTintEnabled ? groupIconColor(outline.group.icon) : undefined}
                             canEdit={canOperateThreads(outline.members)}
                             canSettle={canOperateThreads(outline.members, true)}

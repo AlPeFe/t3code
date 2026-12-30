@@ -1,5 +1,8 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/models";
 import {
   threadGroupPinnable,
   threadGroupPullRequestCount,
@@ -46,7 +49,7 @@ import {
 } from "lucide-react";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
-import { ThreadGroupIcon } from "../ProjectFavicon";
+import { ProjectFavicon, ThreadGroupIcon } from "../ProjectFavicon";
 import { projectIconTintClassName } from "../../projectIconColors";
 import {
   animateSidebarLayoutChanges,
@@ -264,6 +267,7 @@ export function SidebarThreadGroup(props: {
   /** Read when the menu opens: the projects and machines a new thread in the group can start in. */
   newThreadDestinations: () => readonly ThreadGroupDestination[];
   onNewThread: (projectRef: ScopedProjectRef) => void;
+  project?: EnvironmentProject | null | undefined;
   tint: ProjectIconColor | undefined;
 }) {
   const gt = useGT();
@@ -402,7 +406,11 @@ export function SidebarThreadGroup(props: {
         <ChevronDownIcon
           className={cn("size-3 shrink-0 text-icon-muted", collapsed && "-rotate-90")}
         />
-        {group.icon ? <ThreadGroupIcon icon={group.icon} className="size-4 shrink-0" /> : null}
+        {group.icon ? (
+          <ThreadGroupIcon icon={group.icon} className="size-4 shrink-0" />
+        ) : props.project ? (
+          <ProjectFavicon project={props.project} className="size-4 shrink-0" />
+        ) : null}
         <SharedTooltipTrigger
           render={
             <span

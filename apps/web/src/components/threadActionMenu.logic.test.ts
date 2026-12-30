@@ -114,4 +114,25 @@ describe("buildSidebarThreadMenuItems", () => {
       "delete",
     ]);
   });
+
+  it("offers project-scoped existing groups, new group creation, and per-thread tag editing", () => {
+    const items = buildSidebarThreadMenuItems({
+      ...baseState,
+      grouped: true,
+      groupProjectName: "limes",
+      groupTag: "Backend",
+      groups: [{ id: "g-limes-2", name: "limes", projectKey: "github.com/alpefe/limes" }],
+      confirmsDelete: false,
+    });
+    const organize = items.find((item) => item.id === "organize");
+    expect(organize?.children?.map((child) => child.id)).toEqual([
+      "groups",
+      "group-tag",
+      "ungroup",
+    ]);
+    const groupsSub = organize?.children?.find((child) => child.id === "groups");
+    expect(groupsSub?.children?.map((child) => child.id)).toEqual(["group:g-limes-2", "group"]);
+    const tagItem = organize?.children?.find((child) => child.id === "group-tag");
+    expect(tagItem?.label).toContain("Backend");
+  });
 });

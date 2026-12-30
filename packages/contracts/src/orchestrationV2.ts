@@ -604,6 +604,12 @@ export const ThreadGroup = Schema.Struct({
   id: TrimmedNonEmptyString.check(Schema.isMaxLength(64), Schema.isPattern(/^[a-zA-Z0-9_-]+$/)),
   name: TrimmedNonEmptyString.check(Schema.isMaxLength(80), Schema.isPattern(/^[^\p{Cc}]+$/u)),
   icon: Schema.optional(ProjectIconOverride),
+  /** Project key owning this grouping when scoped to a project. */
+  projectKey: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(160))),
+  /** Optional per-thread tag displayed inside a group (e.g. "Backend", "UI", "Fix"). */
+  tag: Schema.optional(
+    TrimmedNonEmptyString.check(Schema.isMaxLength(32), Schema.isPattern(/^[^\p{Cc}]+$/u)),
+  ),
 });
 export type ThreadGroup = typeof ThreadGroup.Type;
 
@@ -617,7 +623,12 @@ const iconKey = (icon: ProjectIconOverride | undefined) =>
 export const sameThreadGroup = (
   a: ThreadGroup | null | undefined,
   b: ThreadGroup | null | undefined,
-) => a?.id === b?.id && a?.name === b?.name && iconKey(a?.icon) === iconKey(b?.icon);
+) =>
+  a?.id === b?.id &&
+  a?.name === b?.name &&
+  iconKey(a?.icon) === iconKey(b?.icon) &&
+  (a?.projectKey ?? undefined) === (b?.projectKey ?? undefined) &&
+  (a?.tag ?? undefined) === (b?.tag ?? undefined);
 
 /** A git or GitHub repository auto-detected from a session's worktree, folders or activity. */
 export const OrchestrationV2DetectedProject = Schema.Struct({

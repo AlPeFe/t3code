@@ -11,6 +11,10 @@ import {
   visibleThreadPullRequests,
 } from "../threadPullRequests.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
+import {
+  resolveThreadProjectDisplay,
+  type ResolveThreadProjectDisplayInput,
+} from "./sessionProjectDisplay.ts";
 import type { ThreadListSection } from "./threadList.ts";
 
 type Grouped = { readonly group?: ThreadGroup | null | undefined };
@@ -315,11 +319,107 @@ type Listed = Grouped & {
  * The groups a thread can join: one per id among the unarchived `threads`, by name. A group
  * whose members have all settled is left out; reopen it to add threads again.
  */
+/** Strips per-thread tag metadata when sharing a group definition across threads. */
+export function stripThreadGroupTag(group: ThreadGroup): ThreadGroup {
+  if (group.tag === undefined) return group;
+  return {
+    id: group.id,
+    name: group.name,
+    ...(group.icon !== undefined ? { icon: group.icon } : {}),
+    ...(group.projectKey !== undefined ? { projectKey: group.projectKey } : {}),
+  };
+}
+
+/** A typed per-thread tag the contract accepts, or null when empty. */
+export function threadGroupTag(raw: string): string | null {
+  const tag = raw
+    .replace(/\p{Cc}/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 32)
+    .replace(/\p{Surrogate}$/u, "")
+    .trim();
+  return tag.length > 0 ? tag : null;
+}
+
+export interface ThreadProjectGroupIdentity {
+  readonly projectKey: string;
+  readonly projectName: string;
+}
+
+/**
+ * Resolves the canonical project grouping identity (project key + display name) for a thread.
+ * Uses auto-detected GitHub/git repositories when present, falling back to the assigned project
+ * or micro-summary for scratch threads without a linked project.
+ */
+export function resolveThreadProjectGroupIdentity(input: {
+  readonly thread: NonNullable<ResolveThreadProjectDisplayInput["thread"]> & {
+    readonly environmentId: EnvironmentId;
+    readonly projectId: ProjectId;
+  };
+  readonly project: ResolveThreadProjectDisplayInput["project"];
+  readonly projectDisplayName?: string | null | undefined;
+}): ThreadProjectGroupIdentity {
+  const display = resolveThreadProjectDisplay({
+    thread: input.thread,
+    project: input.project,
+    projectDisplayName: input.projectDisplayName,
+  });
+  if (display.kind === "project") {
+    const projectName = threadGroupName(display.primary.name) ?? display.primary.name;
+    const projectKey = display.primary.key.trim().toLowerCase().slice(0, 160);
+    return {
+      projectKey:
+        projectKey.length > 0
+          ? projectKey
+          : `${input.thread.environmentId}:${input.thread.projectId}`,
+      projectName,
+    };
+  }
+  if (display.kind === "micro-summary") {
+    const projectName = threadGroupName(display.summary) ?? "General";
+    return {
+      projectKey: `scratch:${projectName.toLowerCase()}`.slice(0, 160),
+      projectName,
+    };
+  }
+  const fallbackName =
+    threadGroupName(input.projectDisplayName ?? input.project?.title ?? "") ?? "General";
+  return {
+    projectKey: `${input.thread.environmentId}:${input.thread.projectId}`.slice(0, 160),
+    projectName: fallbackName,
+  };
+}
+
+/** Filters existing groups to those belonging to the given project identity. */
+export function filterProjectMatchingGroups(
+  groups: readonly ThreadGroup[],
+  identity: ThreadProjectGroupIdentity | null | undefined,
+): ThreadGroup[] {
+  if (!identity) return [...groups];
+  const targetKey = identity.projectKey.trim().toLowerCase();
+  const targetName = identity.projectName.trim().toLowerCase();
+  return groups.filter((group) => {
+    if (group.projectKey) {
+      return group.projectKey.trim().toLowerCase() === targetKey;
+    }
+    return group.name.trim().toLowerCase() === targetName;
+  });
+}
+
 function listedThreadGroups(threads: readonly Listed[]): ThreadGroup[] {
-  // A member that joined from an older client may lack the icon.
+  // A member that joined from an older client may lack the icon or projectKey.
   return [...threadGroups(threads.filter((thread) => thread.archivedAt === null)).values()]
     .filter((members) => members.some((thread) => thread.settledOverride !== "settled"))
-    .map((members) => (members.find((thread) => thread.group?.icon) ?? members[0]!).group!)
+    .map((members) => {
+      const base = (members.find((thread) => thread.group?.icon) ?? members[0]!).group!;
+      const projectKey =
+        base.projectKey ?? members.find((thread) => thread.group?.projectKey)?.group?.projectKey;
+      return stripThreadGroupTag({
+        ...base,
+        ...(projectKey !== undefined ? { projectKey } : {}),
+      });
+    })
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -333,7 +433,10 @@ export function createListedThreadGroupsCache() {
   return (threads: readonly Listed[]) => {
     const groups = listedThreadGroups(threads);
     const key = groups
-      .map((group) => `${group.id}\u0000${group.name}\u0000${JSON.stringify(group.icon ?? null)}`)
+      .map(
+        (group) =>
+          `${group.id}\u0000${group.name}\u0000${group.projectKey ?? ""}\u0000${JSON.stringify(group.icon ?? null)}`,
+      )
       .join("\n");
     if (key !== previousKey) {
       previous = groups;
@@ -431,12 +534,23 @@ export function threadGroupDestinations(input: {
  */
 export function currentThreadGroup(group: ThreadGroup, threads: readonly Grouped[]): ThreadGroup {
   let copy: ThreadGroup | undefined;
+  let projectKey = group.projectKey;
   for (const thread of threads) {
     if (thread.group?.id !== group.id) continue;
-    if (thread.group.icon) return thread.group;
+    projectKey ??= thread.group.projectKey;
+    if (thread.group.icon) {
+      return stripThreadGroupTag({
+        ...thread.group,
+        ...(projectKey !== undefined ? { projectKey } : {}),
+      });
+    }
     copy ??= thread.group;
   }
-  return copy ?? group;
+  const resolved = copy ?? group;
+  return stripThreadGroupTag({
+    ...resolved,
+    ...(projectKey !== undefined ? { projectKey } : {}),
+  });
 }
 
 const NO_DESTINATIONS: readonly ThreadGroupDestination[] = [];
