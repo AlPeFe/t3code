@@ -63,6 +63,7 @@ const schema = getSchemaByResolvedExtensions(
       skillName: { default: "" },
       skillLabel: { default: "" },
       skillDescription: { default: null },
+      source: { default: "" },
     }),
     stubAtom("composer-model", {
       instanceId: { default: "" },
@@ -133,6 +134,7 @@ const plainSchema = getSchemaByResolvedExtensions(
       skillName: { default: "" },
       skillLabel: { default: "" },
       skillDescription: { default: null },
+      source: { default: "" },
     }),
     stubAtom("composer-model", {
       instanceId: { default: "" },
@@ -538,6 +540,25 @@ describe("composer rich text document model", () => {
     }
     // Reconciling against the provider's skills and models leaves the code alone too.
     expect(skillChipReplacements(doc, known, anyModel)).toEqual([]);
+  });
+
+  it("chips known slash skills while preserving their slash source and leaving unknown slashes as text", () => {
+    const known = (name: string) =>
+      name.toLowerCase() === "research" ? { label: "Research", description: null } : null;
+    const value = "/research en /home/polaper/file.ts y (/research) con /unknown ";
+    const doc = ProseMirrorNode.fromJSON(schema, buildDocJson(value, known));
+    const map = serializeEditorDoc(doc);
+    expect(map.value).toBe(value);
+    expect(map.runs.filter((run) => run.nodeName === "composer-skill")).toHaveLength(2);
+
+    // Live typing starts from plain text and converts completed `/research ` via skillChipReplacements.
+    const plainDoc = ProseMirrorNode.fromJSON(
+      schema,
+      buildDocJson(value, () => null),
+    );
+    const replacements = skillChipReplacements(plainDoc, known);
+    expect(replacements).toHaveLength(2);
+    expect(replacements.every(({ node }) => node.type.name === "composer-skill")).toBe(true);
   });
 });
 

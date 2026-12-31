@@ -7,7 +7,7 @@ import {
   isProviderSkillUserInvocable,
   providerSkillHasFile,
 } from "@t3tools/client-runtime/providerSkills";
-import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
+import { findMatchingSkill, formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import {
   Extension,
   findChildren,
@@ -235,6 +235,8 @@ export interface ComposerPromptEditorProps {
     | ((fragment: ComposerContextClipboardFragment) => ReadonlyMap<string, string>)
     | undefined;
   skills: ReadonlyArray<ServerProviderSkill>;
+  /** True while the active workspace's skill list is still scanning, so existing chips are kept. */
+  skillsLoading?: boolean;
   disabled: boolean;
   workspaceUnavailable?: boolean;
   placeholder: string;
@@ -484,6 +486,7 @@ const ComposerSkillExtension = Node.create({
       skillName: { default: "" },
       skillLabel: { default: "" },
       skillDescription: { default: null },
+      source: { default: "" },
     };
   },
   parseHTML() {
@@ -536,14 +539,12 @@ const ComposerModelExtension = Node.create({
   },
 });
 
-/** Chip presentation for `$name`, or null when the provider does not offer it to users. */
+/** Chip presentation for `$name` / `/name`, or null when the provider does not offer it to users. */
 function composerSkillMeta(
   skills: ReadonlyArray<ServerProviderSkill>,
   name: string,
 ): SkillMeta | null {
-  const skill = skills.find(
-    (candidate) => candidate.name === name && isProviderSkillUserInvocable(candidate),
-  );
+  const skill = findMatchingSkill(skills.filter(isProviderSkillUserInvocable), name);
   if (!skill) return null;
   const shortDescription = skill.shortDescription?.trim();
   return {
@@ -557,9 +558,7 @@ function ComposerSkillNodeView({ node }: NodeViewProps) {
   const skills = use(RichComposerSkillsContext);
   const skillName = (node.attrs.skillName as string) ?? "";
   const skillDescription = (node.attrs.skillDescription as string | null) ?? null;
-  const skill = skills.find(
-    (candidate) => candidate.name === skillName && isProviderSkillUserInvocable(candidate),
-  );
+  const skill = findMatchingSkill(skills.filter(isProviderSkillUserInvocable), skillName);
   // The node outlives a provider switch, so its stored label can be another provider's.
   const skillLabel = skill
     ? formatProviderSkillDisplayName(skill)
@@ -1412,6 +1411,7 @@ function ComposerPromptEditorTiptapInner(
     buildContextClipboardFragment,
     importContextFragment,
     skills,
+    skillsLoading = false,
     disabled,
     workspaceUnavailable = false,
     placeholder,
@@ -2197,16 +2197,34 @@ function ComposerPromptEditorTiptapInner(
         },
       },
       onUpdate: ({ editor: updated, transaction }) => {
-        // Undo can restore a chip for a skill or model the environment no longer offers.
-        if (!literalText && isHistoryTransaction(transaction)) {
-          const stale = skillChipReplacements(
-            updated.state.doc,
-            skillLabelFor,
-            isKnownModel,
-          ).filter(({ node }) => node.isText);
-          if (stale.length > 0) {
-            replaceSkillChips(updated, stale);
-            return;
+        if (!literalText && !isApplyingControlledUpdateRef.current && !updated.view.composing) {
+          if (isHistoryTransaction(transaction)) {
+            // Undo can restore a chip for a skill or model the environment no longer offers.
+            const stale = skillChipReplacements(
+              updated.state.doc,
+              skillLabelFor,
+              isKnownModel,
+            ).filter(({ node }) => node.isText);
+            if (stale.length > 0) {
+              replaceSkillChips(updated, stale);
+              return;
+            }
+          } else {
+            // Convert completed `$skill` / `/skill` / `model:` tokens into chips as the user types,
+            // waiting until the caret has moved past the token so mid-word edits stay plain text.
+            const { selection } = updated.state;
+            const liveChips = skillChipReplacements(
+              updated.state.doc,
+              skillLabelFor,
+              isKnownModel,
+            ).filter(
+              ({ from, to, node }) =>
+                !node.isText && !(from <= selection.to && selection.from <= to),
+            );
+            if (liveChips.length > 0) {
+              replaceSkillChips(updated, liveChips);
+              return;
+            }
           }
         }
         handleEditorChange(updated, transaction);
@@ -2565,13 +2583,17 @@ function ComposerPromptEditorTiptapInner(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- replaces skill and model chip nodes in the Tiptap document when the provider skill or model list loads or changes
   useEffect(() => {
     if (!editor || literalText) return;
-    const replacements = skillChipReplacements(
+    const allReplacements = skillChipReplacements(
       editor.state.doc,
       (name) => composerSkillMeta(skills, name),
       (instanceId, model) => modelKeys.has(modelMentionKey(instanceId, model)),
     );
+    // Avoid reverting existing skill chips to plain text while a workspace skill scan is in flight.
+    const replacements = skillsLoading
+      ? allReplacements.filter(({ node }) => !node.isText)
+      : allReplacements;
     if (replacements.length > 0) replaceSkillChips(editor, replacements);
-  }, [editor, literalText, modelKeys, skills]);
+  }, [editor, literalText, modelKeys, skills, skillsLoading]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the mounted editor's visible text anchored while its DOM width changes
   useLayoutEffect(() => {

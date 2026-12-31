@@ -2,7 +2,7 @@ import "../../composer-markdown-math";
 import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSkills";
 import type { ServerProviderSkill } from "@t3tools/contracts/server";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
-import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
+import { findMatchingSkill, formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { msg, useMessages } from "gt-react";
 import { fileDisplayName } from "@t3tools/shared/path";
@@ -128,8 +128,9 @@ function renderSegments(
         );
       }
       case "skill": {
-        const skill = props.skills.find(
-          (candidate) => candidate.name === segment.name && isProviderSkillUserInvocable(candidate),
+        const skill = findMatchingSkill(
+          props.skills.filter(isProviderSkillUserInvocable),
+          segment.name,
         );
         return skill ? (
           <ContextChip key={key} kind="skill">

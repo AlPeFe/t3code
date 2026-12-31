@@ -61,6 +61,7 @@ import { formatComposerContextReference } from "@t3tools/shared/composerContextR
 import { ContextChip, ContextChipLabel, type ContextChipKind } from "../ContextChip";
 import { createContextPresentationRegistry } from "../contextPresentationRegistry";
 import type { ChatMarkdownContextReference } from "../ChatMarkdown";
+import { findMatchingSkill } from "@t3tools/shared/inlineSkills";
 import {
   SkillChipPopover,
   skillInstructionsOpener,
@@ -188,7 +189,7 @@ function UserMessageSkillChip(props: {
   copyMarkdown: string;
 }) {
   const { skills, threadRef } = use(TimelineRowCtx);
-  const skill = skills.find((candidate) => candidate.name === props.record.name);
+  const skill = findMatchingSkill(skills, props.record.name);
   return (
     <SkillChipPopover
       label={props.record.label || props.record.name}

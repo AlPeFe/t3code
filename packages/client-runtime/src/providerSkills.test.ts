@@ -13,6 +13,7 @@ import {
   getProviderSlashCommandsForSlashMenu,
   providerSkillInstructions,
   isProviderWorkspaceSnapshotScanning,
+  resolveEnvironmentMentionSkills,
   resolveProviderMentionSkillsForCwd,
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
@@ -162,6 +163,69 @@ describe("workspace provider snapshots", () => {
   it("keeps the machine snapshot before this cwd has a provider snapshot", () => {
     expect(resolveProviderSkillsForCwd(provider, "/workspace/project-b")).toEqual(provider.skills);
     expect(resolveProviderSlashCommandsForCwd(provider, null)).toEqual(provider.slashCommands);
+  });
+
+  it("falls back to machine or retained skills while a workspace snapshot is pending and empty", () => {
+    const pendingProvider = {
+      ...provider,
+      workspaceSnapshots: [
+        {
+          cwd: "/workspace/pending",
+          checkedAt: "2026-01-01T00:01:00.000Z",
+          skills: [],
+          slashCommands: [],
+          slashCommandsPending: true,
+        },
+      ],
+    } satisfies ServerProvider;
+    const retained = [
+      {
+        instanceId: provider.instanceId,
+        checkedAt: "2026-01-01T00:02:00.000Z",
+        skills: [{ name: "retained-skill" }],
+      },
+    ];
+    expect(resolveProviderSkillsForCwd(pendingProvider, "/workspace/pending")).toBe(
+      pendingProvider.skills,
+    );
+    expect(
+      resolveProviderMentionSkillsForCwd(
+        { ...pendingProvider, skills: [] },
+        "/workspace/pending",
+        retained,
+      ),
+    ).toEqual([{ name: "retained-skill" }]);
+  });
+
+  it("merges environment mention skills with active provider precedence", () => {
+    const otherProvider = {
+      ...provider,
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      skills: [
+        {
+          name: "global",
+          displayName: "Claude Global",
+          path: "/claude/global/SKILL.md",
+          enabled: true,
+        },
+        { name: "claude-only", path: "/claude/only/SKILL.md", enabled: true },
+      ],
+      workspaceSnapshots: [],
+    } satisfies ServerProvider;
+    const merged = resolveEnvironmentMentionSkills(
+      provider,
+      [provider, otherProvider],
+      "/workspace/project-b",
+      [
+        {
+          instanceId: ProviderInstanceId.make("codex"),
+          checkedAt: "2026-01-01T00:02:00.000Z",
+          skills: [{ name: "retained-only" }],
+        },
+      ],
+    );
+    expect(merged.map((skill) => skill.name)).toEqual(["global", "claude-only", "retained-only"]);
+    expect(merged[0]?.path).toBe("/global/SKILL.md");
   });
 
   it("lists a project's own models only for that project", () => {

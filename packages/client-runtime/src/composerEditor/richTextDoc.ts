@@ -44,7 +44,8 @@ import {
 import { ReplaceStep } from "@tiptap/pm/transform";
 
 import { isClosingFence, parseOpeningFence } from "@t3tools/shared/composerCodeFence";
-import { splitPromptIntoComposerSegments } from "./mentions.ts";
+import { matchSlashSkillTokens } from "@t3tools/shared/inlineSkills";
+import { splitPromptIntoComposerSegments, type ComposerPromptSegment } from "./mentions.ts";
 import { contentColumn, indentWidth, nextOrderedMarkerText } from "./listContinuation.ts";
 import {
   MARKDOWN_SOURCE_MARK,
@@ -902,6 +903,37 @@ interface DocLine {
   inline: InlineJson[];
 }
 
+function expandSlashSkillSegments(
+  segments: ReadonlyArray<ComposerPromptSegment>,
+  skillLabelFor: (name: string) => SkillMeta | null,
+): ComposerPromptSegment[] {
+  const expanded: ComposerPromptSegment[] = [];
+  for (const segment of segments) {
+    if (segment.type !== "text" || !segment.text.includes("/")) {
+      expanded.push(segment);
+      continue;
+    }
+    const matches = matchSlashSkillTokens(segment.text, (name) => skillLabelFor(name) !== null);
+    if (matches.length === 0) {
+      expanded.push(segment);
+      continue;
+    }
+    let cursor = 0;
+    for (const match of matches) {
+      if (match.start < cursor) continue;
+      if (match.start > cursor) {
+        expanded.push({ type: "text", text: segment.text.slice(cursor, match.start) });
+      }
+      expanded.push({ type: "skill", name: match.name, source: match.source });
+      cursor = match.end;
+    }
+    if (cursor < segment.text.length) {
+      expanded.push({ type: "text", text: segment.text.slice(cursor) });
+    }
+  }
+  return expanded;
+}
+
 /** Null for a `$name` or `model:` reference the resolver does not know: it stays editable text. */
 function atomJsonForSegment(
   segment: Exclude<ReturnType<typeof splitPromptIntoComposerSegments>[number], { type: "text" }>,
@@ -925,6 +957,7 @@ function atomJsonForSegment(
         skillName: segment.name,
         skillLabel: meta.label,
         skillDescription: meta.description,
+        ...(segment.source.startsWith("/") ? { source: segment.source } : {}),
       },
     };
   }
@@ -1061,7 +1094,7 @@ export function buildTiptapContent(
         atomSources.push(chunk.source);
         return sentinel;
       }
-      return splitPromptIntoComposerSegments(chunk.text)
+      return expandSlashSkillSegments(splitPromptIntoComposerSegments(chunk.text), chips.skill)
         .map((segment) => {
           if (segment.type === "text") return segment.text;
           const atom = atomJsonForSegment(segment, chips);
@@ -1356,6 +1389,9 @@ function readAtomSource(node: ProseMirrorNode): string {
     case "composer-context-reference":
       return typeof attrs.source === "string" ? attrs.source : "";
     case "composer-skill": {
+      if (typeof attrs.source === "string" && attrs.source !== "") {
+        return attrs.source;
+      }
       const name = typeof attrs.skillName === "string" ? attrs.skillName : "";
       return name ? `$${name}` : "";
     }
@@ -2127,7 +2163,10 @@ export function skillChipReplacements(
   const map = serializeEditorDoc(doc);
   let end = 0;
   let runIndex = 0;
-  for (const segment of splitPromptIntoComposerSegments(map.value, map.contextReferences)) {
+  for (const segment of expandSlashSkillSegments(
+    splitPromptIntoComposerSegments(map.value, map.contextReferences),
+    chips.skill,
+  )) {
     const start = end;
     end += segment.type === "text" ? segment.text.length : segment.source.length;
     if (segment.type !== "skill" && segment.type !== "model") continue;

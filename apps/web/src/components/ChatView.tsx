@@ -339,7 +339,7 @@ import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { FORK_UNAVAILABLE } from "@t3tools/client-runtime/state/composer-dispatch";
 import { environmentThreadDetails, threadEnvironment } from "../state/threads";
 import {
-  resolveProviderMentionSkillsForCwd,
+  resolveEnvironmentMentionSkills,
   resolveProvidersForCwd,
 } from "@t3tools/client-runtime/providerSkills";
 import { vcsEnvironment } from "../state/vcs";
@@ -519,7 +519,6 @@ import {
 } from "@t3tools/shared/codexArtifactTemplates";
 
 const EMPTY_FEEDBACK_SUBMISSIONS: ReadonlyArray<CodexFeedbackSubmission> = [];
-const EMPTY_PROVIDER_SKILLS: ServerProvider["skills"] = [];
 const EMPTY_RUNS: ThreadStructure["runs"] = [];
 const EMPTY_AUTO_UPDATE_ENVIRONMENTS: ReadonlyArray<EnvironmentPresentation> = [];
 const EMPTY_COMPOSER_BANNER_ITEMS: ReadonlyArray<ComposerBannerStackItem> = [];
@@ -3395,9 +3394,12 @@ export default function ChatView(props: ChatViewProps) {
   };
   const getShortcutContextStable = useStableCallback(getShortcutContext);
   const retainedSkillMentions = useAtomValue(serverEnvironment.skillMentionsAtom(environmentId));
-  const timelineSkills = activeProviderStatus
-    ? resolveProviderMentionSkillsForCwd(activeProviderStatus, gitCwd, retainedSkillMentions)
-    : EMPTY_PROVIDER_SKILLS;
+  const timelineSkills = resolveEnvironmentMentionSkills(
+    activeProviderStatus,
+    providerStatuses,
+    gitCwd,
+    retainedSkillMentions,
+  );
   const threadFindEnabled = isServerThread && serverConfig?.threadFind === true;
   const isThreadFindActive = useThreadFindOpen(activeThreadRef, threadFindEnabled);
   const openThreadFindStable = useStableCallback((threadRef: ScopedThreadRef) => {

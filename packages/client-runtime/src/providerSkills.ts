@@ -198,7 +198,13 @@ export function resolveProviderSkillsForCwd(
   provider: ServerProvider,
   cwd: string | null | undefined,
 ): ServerProvider["skills"] {
-  return resolveProviderWorkspaceSnapshot(provider, cwd)?.skills ?? provider.skills;
+  const snapshot = resolveProviderWorkspaceSnapshot(provider, cwd);
+  if (snapshot !== undefined) {
+    if (snapshot.skills.length > 0 || !isProviderWorkspaceSnapshotPending(snapshot)) {
+      return snapshot.skills;
+    }
+  }
+  return provider.skills;
 }
 
 /** A skill a sent message can name. Only the name is known until the thread's folder is scanned. */
@@ -216,11 +222,50 @@ export function resolveProviderMentionSkillsForCwd(
   retained: ReadonlyArray<RetainedSkillMentions>,
 ): ReadonlyArray<ProviderMentionSkill> {
   const snapshot = resolveProviderWorkspaceSnapshot(provider, cwd);
-  if (snapshot !== undefined) return snapshot.skills;
+  if (
+    snapshot !== undefined &&
+    (snapshot.skills.length > 0 || !isProviderWorkspaceSnapshotPending(snapshot))
+  ) {
+    return snapshot.skills;
+  }
   if (provider.skills.length > 0) return provider.skills;
   return (
     retained.find((entry) => entry.instanceId === provider.instanceId)?.skills ?? provider.skills
   );
+}
+
+/**
+ * Merges the active provider's mention skills with fallback skills from the environment's other
+ * providers and retained mentions so sent messages still render skill chips across provider switches
+ * or transient snapshot reloads.
+ */
+export function resolveEnvironmentMentionSkills(
+  activeProvider: ServerProvider | null | undefined,
+  providers: ReadonlyArray<ServerProvider>,
+  cwd: string | null | undefined,
+  retained: ReadonlyArray<RetainedSkillMentions>,
+): ReadonlyArray<ProviderMentionSkill> {
+  const merged: ProviderMentionSkill[] = [];
+  const seen = new Set<string>();
+  const append = (skills: ReadonlyArray<ProviderMentionSkill>) => {
+    for (const skill of skills) {
+      const key = skillNameKey(skill);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(skill);
+    }
+  };
+  if (activeProvider) {
+    append(resolveProviderMentionSkillsForCwd(activeProvider, cwd, retained));
+  }
+  for (const provider of providers) {
+    if (provider.instanceId === activeProvider?.instanceId) continue;
+    append(resolveProviderMentionSkillsForCwd(provider, cwd, retained));
+  }
+  for (const entry of retained) {
+    append(entry.skills);
+  }
+  return merged;
 }
 
 export function resolveProviderSlashCommandsForCwd(

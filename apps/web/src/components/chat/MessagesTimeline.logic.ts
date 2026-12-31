@@ -100,6 +100,16 @@ import {
   formatReadToolLabel,
   formatSearchToolLabel,
 } from "@t3tools/shared/toolActivityCopy";
+import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
+import {
+  extractSkillFromDynamicTool,
+  extractSkillNameFromPath,
+  extractSkillsFromReadCommand,
+  findSkillByNameOrPath,
+  formatProviderSkillDisplayName,
+  matchInlineSkills,
+  type TurnUsedSkill,
+} from "@t3tools/shared/inlineSkills";
 import { isHostPath } from "@t3tools/shared/path";
 
 export function timelineEntryRunId(entry: TimelineEntry): RunId | null {
@@ -170,6 +180,156 @@ function workEntryReadPaths(entry: WorkLogEntry, workspaceRoot: string | undefin
   );
 }
 
+function detectWorkEntrySkills(
+  entry: WorkLogEntry,
+  knownSkills: ReadonlyArray<ProviderMentionSkill>,
+): Array<{
+  readonly name: string;
+  readonly displayName: string;
+  readonly path?: string | undefined;
+}> {
+  if (entry.itemType === "file_change") return [];
+  const results: Array<{
+    readonly name: string;
+    readonly displayName: string;
+    readonly path?: string | undefined;
+  }> = [];
+  const seen = new Set<string>();
+  const pushSkill = (candidate: { readonly name: string; readonly path?: string | undefined }) => {
+    const matched = findSkillByNameOrPath(knownSkills, candidate);
+    const canonicalName = matched?.name ?? candidate.name;
+    const key = canonicalName.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    results.push({
+      name: canonicalName,
+      displayName: matched ? formatProviderSkillDisplayName(matched) : canonicalName,
+      ...((matched?.path ?? candidate.path) ? { path: matched?.path ?? candidate.path } : {}),
+    });
+  };
+
+  const payload = entry.structuredPayload;
+  if (payload?.type === "dynamic_tool") {
+    const detected = extractSkillFromDynamicTool({
+      toolName: payload.toolName,
+      title: payload.title,
+      input: payload.input,
+    });
+    if (detected) {
+      pushSkill(detected);
+      return results;
+    }
+  }
+
+  if (entry.command) {
+    for (const detected of extractSkillsFromReadCommand(entry.command)) {
+      pushSkill(detected);
+    }
+  }
+
+  if (results.length === 0 && toolGroupAction(entry) === "read") {
+    for (const rawPath of workEntryReadRawPaths(entry)) {
+      const name = extractSkillNameFromPath(rawPath);
+      if (name) pushSkill({ name, path: rawPath });
+    }
+  }
+
+  return results;
+}
+
+function collectTurnUsedSkills(
+  entries: ReadonlyArray<TimelineEntry>,
+  userPromptText: string | null,
+  knownSkills: ReadonlyArray<ProviderMentionSkill>,
+  turnRunning: boolean,
+): ReadonlyArray<TurnUsedSkill> {
+  const collected: TurnUsedSkill[] = [];
+  const indexByKey = new Map<string, number>();
+
+  const addSkill = (
+    skill: {
+      readonly name: string;
+      readonly displayName: string;
+      readonly path?: string | undefined;
+    },
+    active: boolean,
+    source: "tool" | "mention",
+  ) => {
+    const key = skill.name.toLowerCase();
+    const existingIndex = indexByKey.get(key);
+    if (existingIndex !== undefined) {
+      const existing = collected[existingIndex]!;
+      const nextActive = existing.active || active;
+      const nextSource = existing.source === "tool" ? "tool" : source;
+      if (nextActive !== existing.active || nextSource !== existing.source) {
+        collected[existingIndex] = { ...existing, active: nextActive, source: nextSource };
+      }
+      return;
+    }
+    indexByKey.set(key, collected.length);
+    collected.push({
+      name: skill.name,
+      displayName: skill.displayName,
+      ...(skill.path ? { path: skill.path } : {}),
+      active,
+      source,
+    });
+  };
+
+  for (const entry of entries) {
+    if (entry.kind !== "work") continue;
+    const active = turnRunning || entry.entry.toolLifecycleStatus === "inProgress";
+    for (const skill of detectWorkEntrySkills(entry.entry, knownSkills)) {
+      addSkill(skill, active, "tool");
+    }
+  }
+
+  if (userPromptText && knownSkills.length > 0) {
+    for (const { skill } of matchInlineSkills(userPromptText, knownSkills)) {
+      addSkill(
+        {
+          name: skill.name,
+          displayName: formatProviderSkillDisplayName(skill),
+          ...(skill.path ? { path: skill.path } : {}),
+        },
+        turnRunning,
+        "mention",
+      );
+    }
+  }
+
+  return collected;
+}
+
+function findPrecedingUserPromptText(
+  timelineEntries: ReadonlyArray<TimelineEntry>,
+  beforeIndex: number,
+): string | null {
+  for (let index = Math.min(beforeIndex - 1, timelineEntries.length - 1); index >= 0; index -= 1) {
+    const entry = timelineEntries[index];
+    if (entry?.kind === "message" && entry.message.role === "user") {
+      return entry.message.text;
+    }
+  }
+  return null;
+}
+
+function sameTurnUsedSkills(
+  a: ReadonlyArray<TurnUsedSkill> | undefined,
+  b: ReadonlyArray<TurnUsedSkill> | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  return a.every(
+    (skill, index) =>
+      skill.name === b[index]?.name &&
+      skill.displayName === b[index]?.displayName &&
+      skill.path === b[index]?.path &&
+      skill.active === b[index]?.active &&
+      skill.source === b[index]?.source,
+  );
+}
+
 /** Components pass `useMessages()` so the label follows a language switch. */
 export function workEntryDisplayLabel(
   entry: WorkLogEntry,
@@ -205,6 +365,12 @@ export function workEntryDisplayLabel(
   }
   const readPaths = action === "read" ? workEntryReadPaths(entry, workspaceRoot) : [];
   if (action === "read" && readPaths[0]) {
+    const readSkill = detectWorkEntrySkills(entry, [])[0];
+    if (readSkill) {
+      return entry.toolLifecycleStatus === "inProgress"
+        ? resolve(msg`Using skill ${{ name: readSkill.displayName }}`)
+        : resolve(msg`Loaded skill ${{ name: readSkill.displayName }}`);
+    }
     return formatReadToolLabel(readPaths[0], readPaths.length - 1, resolve);
   }
   const providerRetry =
@@ -311,10 +477,17 @@ export function liveWorkEntryLabel(
               : msg`Ran ${{ program }}`,
     );
   }
-  return (
-    commandlessCommandLabel(entry, status, resolve) ??
-    workEntryDisplayLabel(entry, workspaceRoot, resolve)
-  );
+  const commandless = commandlessCommandLabel(entry, status, resolve);
+  if (commandless) return commandless;
+  if (toolGroupAction(entry) === "read") {
+    const readSkill = detectWorkEntrySkills(entry, [])[0];
+    if (readSkill) {
+      return status === "inProgress"
+        ? resolve(msg`Using skill ${{ name: readSkill.displayName }}`)
+        : resolve(msg`Loaded skill ${{ name: readSkill.displayName }}`);
+    }
+  }
+  return workEntryDisplayLabel(entry, workspaceRoot, resolve);
 }
 
 export function workEntryIsVisibleInGroup(
@@ -634,6 +807,7 @@ type MessagesTimelineRowContent =
   | {
       kind: "working";
       agents?: TurnAgents & { groupId: string; expanded: boolean };
+      usedSkills?: ReadonlyArray<TurnUsedSkill>;
       id: string;
       createdAt: string | null;
       /** A running compaction owns the working row, so its divider appears only once it ends. */
@@ -674,6 +848,7 @@ type MessagesTimelineRowContent =
   | {
       kind: "turn-fold";
       agents?: TurnAgents | undefined;
+      usedSkills?: ReadonlyArray<TurnUsedSkill>;
       deferredWorkItemIds?: ReadonlyArray<string>;
       id: string;
       createdAt: string;
@@ -2021,6 +2196,7 @@ export function deriveMessagesTimelineRows(
     /** Labs: a brief background update folds once a newer reply replaces it. */
     foldBackgroundUpdates?: boolean;
     revealedMessageId?: MessageId | null;
+    skills?: ReadonlyArray<ProviderMentionSkill>;
   },
   resolve: MessageResolver = mSource,
 ): MessagesTimelineRow[] {
@@ -2420,12 +2596,40 @@ export function deriveMessagesTimelineRows(
     compactionOnlyRunFinished ||
     zenAnswerLanded ||
     (runningCompactionRunId !== null && activeCompactionRunId === null);
+  const knownSkills = input.skills ?? [];
+  const usedSkillsByRun = new Map<RunId, ReadonlyArray<TurnUsedSkill>>();
+  const entryIndexById = new Map<string, number>();
+  for (let index = 0; index < timelineEntries.length; index += 1) {
+    entryIndexById.set(timelineEntries[index]!.id, index);
+  }
+  for (const [runId, group] of turnGroups?.groupsByRunId ?? []) {
+    const firstEntryId = group.entries[0]?.id;
+    const firstIndex = firstEntryId ? (entryIndexById.get(firstEntryId) ?? 0) : 0;
+    const userPrompt = findPrecedingUserPromptText(timelineEntries, firstIndex);
+    const active =
+      input.isWorking &&
+      (runId === unsettledRunId || (runlessWorkActive && turnGroups?.runlessKey === runId));
+    const skills = collectTurnUsedSkills(group.entries, userPrompt, knownSkills, active);
+    if (skills.length > 0) {
+      usedSkillsByRun.set(runId, skills);
+    }
+  }
+  const workingUsedSkills = input.isWorking
+    ? collectTurnUsedSkills(
+        timelineEntries.slice(activeTurnHeaderIndex),
+        findPrecedingUserPromptText(timelineEntries, activeTurnHeaderIndex),
+        knownSkills,
+        true,
+      )
+    : [];
+
   const appendWorkingRow = () => {
     if (workingRowSuppressed) return;
     nextRows.push({
       kind: "working",
       id: "working-indicator-row",
       ...(workingAgents ? { agents: workingAgents } : {}),
+      ...(workingUsedSkills.length > 0 ? { usedSkills: workingUsedSkills } : {}),
       createdAt:
         (compactsOnReturn ? undefined : resumeCompactionEntry?.entry.createdAt) ??
         input.activeTurnStartedAt ??
@@ -2484,6 +2688,7 @@ export function deriveMessagesTimelineRows(
           ? [String(entry.entry.projectedItem.sourceItemId)]
           : [];
       });
+      const turnUsedSkills = usedSkillsByRun.get(turnFold.runId);
       nextRows.push({
         kind: "turn-fold",
         id: `turn-fold:${turnFold.runId}`,
@@ -2497,6 +2702,7 @@ export function deriveMessagesTimelineRows(
         runId: turnFold.runId,
         label: turnFold.label,
         agents: agentsByRun.get(turnFold.runId),
+        ...(turnUsedSkills && turnUsedSkills.length > 0 ? { usedSkills: turnUsedSkills } : {}),
         expanded,
       });
     }
@@ -3425,7 +3631,8 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
       return (
         a.createdAt === (b as typeof a).createdAt &&
         a.compacting === (b as typeof a).compacting &&
-        shallow(a.agents, (b as typeof a).agents)
+        shallow(a.agents, (b as typeof a).agents) &&
+        sameTurnUsedSkills(a.usedSkills, (b as typeof a).usedSkills)
       );
     case "thinking": {
       const bt = b as typeof a;
@@ -3461,7 +3668,10 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.createdAt === bf.createdAt &&
         a.label === bf.label &&
         a.expanded === bf.expanded &&
-        (a.kind !== "turn-fold" || (bf.kind === "turn-fold" && shallow(a.agents, bf.agents))) &&
+        (a.kind !== "turn-fold" ||
+          (bf.kind === "turn-fold" &&
+            shallow(a.agents, bf.agents) &&
+            sameTurnUsedSkills(a.usedSkills, bf.usedSkills))) &&
         anchors.length === nextAnchors.length &&
         anchors.every((id, index) => id === nextAnchors[index])
       );

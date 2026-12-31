@@ -1,4 +1,5 @@
-import { RunId } from "@t3tools/contracts/baseSchemas";
+import { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 import { deriveMessagesTimelineRows, liveWorkEntryLabel } from "./MessagesTimeline.logic";
 
@@ -83,4 +84,140 @@ it.each([
   const row = rows.find((row) => row.kind === "work-live");
   expect(row?.active).toBe(true);
   expect(row && liveWorkEntryLabel(row.entry, undefined, row.active)).toBe(label);
+});
+
+describe("turn skill usage indicators", () => {
+  const createdAt = "2026-10-12T00:00:00Z";
+  const knownSkills = [
+    {
+      name: "ui-unslop",
+      displayName: "UI Unslop",
+      path: "/home/polaper/.gemini/config/skills/ui-unslop/SKILL.md",
+    },
+    {
+      name: "research",
+      displayName: "Research",
+      path: "/home/polaper/.gemini/config/skills/research/SKILL.md",
+    },
+  ];
+
+  it("surfaces active skills on the working row and labels SKILL.md reads cleanly", () => {
+    const runId = RunId.make("skill-active-run");
+    const rows = deriveMessagesTimelineRows({
+      skills: knownSkills,
+      timelineEntries: [
+        {
+          id: "user-1",
+          kind: "message",
+          createdAt,
+          message: {
+            id: MessageId.make("user-1"),
+            runId: null,
+            role: "user",
+            text: "Aplica /research a esto",
+            createdAt,
+            updatedAt: createdAt,
+            streaming: false,
+          },
+        },
+        {
+          id: "read-skill",
+          kind: "work",
+          createdAt,
+          entry: {
+            id: "read-skill",
+            createdAt,
+            runId,
+            label: "Read /home/polaper/.gemini/config/skills/ui-unslop/SKILL.md",
+            tone: "tool",
+            itemType: "dynamic_tool",
+            toolLifecycleStatus: "inProgress",
+            toolData: {
+              toolName: "Read",
+              input: { Path: "/home/polaper/.gemini/config/skills/ui-unslop/SKILL.md" },
+            },
+            structuredPayload: {
+              id: "item-1" as never,
+              threadId: "thread-1" as never,
+              runId,
+              nodeId: "node-1" as never,
+              providerThreadId: null,
+              providerTurnId: null,
+              parentItemId: null,
+              ordinal: 1,
+              type: "dynamic_tool",
+              status: "running",
+              toolName: "Read",
+              title: "Read /home/polaper/.gemini/config/skills/ui-unslop/SKILL.md",
+              input: { Path: "/home/polaper/.gemini/config/skills/ui-unslop/SKILL.md" },
+              nativeItemRef: null,
+              startedAt: DateTime.makeUnsafe(createdAt),
+              completedAt: null,
+              updatedAt: DateTime.makeUnsafe(createdAt),
+            },
+          },
+        },
+      ],
+      isWorking: true,
+      runningRunId: runId,
+      activeTurnStartedAt: createdAt,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+
+    const working = rows.find((row) => row.kind === "working");
+    expect(working?.usedSkills).toEqual([
+      {
+        name: "ui-unslop",
+        displayName: "UI Unslop",
+        path: "/home/polaper/.gemini/config/skills/ui-unslop/SKILL.md",
+        active: true,
+        source: "tool",
+      },
+      {
+        name: "research",
+        displayName: "Research",
+        path: "/home/polaper/.gemini/config/skills/research/SKILL.md",
+        active: true,
+        source: "mention",
+      },
+    ]);
+
+    const live = rows.find((row) => row.kind === "work-live");
+    expect(live && liveWorkEntryLabel(live.entry, undefined, live.active)).toBe(
+      "Using skill ui-unslop",
+    );
+  });
+
+  it("ignores file_change edits on SKILL.md so authoring a skill does not show as using it", () => {
+    const runId = RunId.make("skill-edit-run");
+    const rows = deriveMessagesTimelineRows({
+      skills: knownSkills,
+      timelineEntries: [
+        {
+          id: "edit-skill",
+          kind: "work",
+          createdAt,
+          entry: {
+            id: "edit-skill",
+            createdAt,
+            runId,
+            label: "Edited SKILL.md",
+            tone: "tool",
+            itemType: "file_change",
+            changedFiles: ["/home/polaper/.gemini/config/skills/ui-unslop/SKILL.md"],
+            toolLifecycleStatus: "completed",
+          },
+        },
+      ],
+      isWorking: true,
+      runningRunId: runId,
+      activeTurnStartedAt: createdAt,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+
+    const working = rows.find((row) => row.kind === "working");
+    expect(working?.usedSkills).toBeUndefined();
+  });
 });
