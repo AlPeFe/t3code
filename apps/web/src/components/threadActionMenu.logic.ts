@@ -118,6 +118,8 @@ export interface ThreadActionMenuState {
   readonly groupProjectName?: string;
   /** Current per-thread tag when inside a group. */
   readonly groupTag?: string | null;
+  /** Whether the thread has a custom tag icon inside its group. */
+  readonly hasGroupTagIcon?: boolean;
   /** The groups this thread can join. */
   readonly groups?: ReadonlyArray<ThreadGroup>;
   /** Optional short detail per group id (e.g. member count + lead thread title). */
@@ -221,11 +223,12 @@ export function buildGroupMenuItems(
     readonly groupDetails?: ReadonlyMap<string, string>;
     readonly projectName?: string;
     readonly groupTag?: string | null;
+    readonly hasGroupTagIcon?: boolean;
     readonly disabled?: boolean;
   },
   resolve: MessageResolver = mSource,
 ): ReadonlyArray<ContextMenuItem<GroupMenuId>> {
-  const { grouped, groups, groupDetails, projectName, groupTag } = state;
+  const { grouped, groups, groupDetails, projectName, groupTag, hasGroupTagIcon } = state;
   const lock = state.disabled ? { disabled: true } : {};
   const createLabel = projectName
     ? resolve(msg`New "${{ project: projectName }}" group…`)
@@ -273,7 +276,9 @@ export function buildGroupMenuItems(
                   id: "group-tag" as const,
                   label: groupTag
                     ? resolve(msg`Edit tag ("${{ tag: groupTag }}")…`)
-                    : resolve(msg("Set tag…")),
+                    : hasGroupTagIcon
+                      ? resolve(msg("Edit tag & icon…"))
+                      : resolve(msg("Set tag & icon…")),
                   ...lock,
                 },
               ]
@@ -463,6 +468,7 @@ export function buildSidebarThreadMenuItems(
             ...(state.groupDetails ? { groupDetails: state.groupDetails } : {}),
             ...(state.groupProjectName ? { projectName: state.groupProjectName } : {}),
             groupTag: state.groupTag ?? null,
+            ...(state.hasGroupTagIcon ? { hasGroupTagIcon: true } : {}),
           },
           resolve,
         )

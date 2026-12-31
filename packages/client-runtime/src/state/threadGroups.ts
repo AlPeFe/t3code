@@ -321,7 +321,7 @@ type Listed = Grouped & {
  */
 /** Strips per-thread tag metadata when sharing a group definition across threads. */
 export function stripThreadGroupTag(group: ThreadGroup): ThreadGroup {
-  if (group.tag === undefined) return group;
+  if (group.tag === undefined && group.tagIcon === undefined) return group;
   return {
     id: group.id,
     name: group.name,

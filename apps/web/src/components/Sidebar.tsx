@@ -3610,6 +3610,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       groupDetails: threadGroupDetails,
                       groupProjectName: threadProjectIdentity.projectName,
                       groupTag: thread.group?.tag ?? null,
+                      hasGroupTagIcon: thread.group?.tagIcon !== undefined,
                     }
                   : {}),
                 branch: thread.branch ?? null,

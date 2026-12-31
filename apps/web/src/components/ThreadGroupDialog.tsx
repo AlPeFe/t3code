@@ -14,11 +14,12 @@ import {
   type ThreadProjectGroupIdentity,
 } from "@t3tools/client-runtime/state/thread-groups";
 import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
+import type { ProjectIconOverride } from "@t3tools/contracts/project";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
-import { T, useGT, useMessages, Var } from "gt-react";
-import { ListTreeIcon, TagIcon, XIcon } from "lucide-react";
+import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
+import { ListTreeIcon, PaletteIcon, TagIcon, XIcon } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
 import { create } from "zustand";
 
@@ -41,10 +42,42 @@ import {
 } from "./ui/dialog";
 import { Input } from "./ui/input";
 import { toastManager } from "./ui/toast";
-import { ThreadGroupIcon } from "./ProjectFavicon";
+import { ProjectIconGlyph, ThreadGroupIcon } from "./ProjectFavicon";
+import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { cn } from "~/lib/utils";
 
-// The full Lucide set loads only when a group is edited.
+// The full Lucide set loads only when an icon picker is opened.
 const GroupIconEditor = lazy(() => import("./ThreadGroupIconEditor"));
+const InlineIconPicker = lazy(() => import("./ThreadGroupInlineIconPicker"));
+
+const TAG_ICON_PRESETS: ReadonlyArray<{
+  readonly icon: Extract<ProjectIconOverride, { readonly kind: "lucide" }>;
+  readonly label: string | Msg;
+}> = [
+  { icon: { kind: "lucide", name: "code-2", color: "blue" }, label: msg("Code") },
+  { icon: { kind: "lucide", name: "paintbrush", color: "violet" }, label: msg("UI") },
+  { icon: { kind: "lucide", name: "bug", color: "rose" }, label: msg("Bug") },
+  { icon: { kind: "lucide", name: "server", color: "emerald" }, label: msg("Backend") },
+  { icon: { kind: "lucide", name: "database", color: "amber" }, label: msg("Data") },
+  { icon: { kind: "lucide", name: "terminal", color: "cyan" }, label: msg("CLI") },
+  { icon: { kind: "lucide", name: "bot", color: "indigo" }, label: msg("Agent") },
+  { icon: { kind: "lucide", name: "rocket", color: "pink" }, label: msg("Launch") },
+  { icon: { kind: "lucide", name: "clock", color: "sky" }, label: msg("Cron") },
+  { icon: { kind: "lucide", name: "shield", color: "teal" }, label: msg("Security") },
+];
+
+function isSameIconOverride(
+  a: ProjectIconOverride | null | undefined,
+  b: ProjectIconOverride | null | undefined,
+): boolean {
+  if (!a || !b) return a === b;
+  if (a.kind !== b.kind) return false;
+  if (a.kind === "emoji" && b.kind === "emoji") return a.emoji === b.emoji;
+  if (a.kind === "lucide" && b.kind === "lucide") return a.name === b.name && a.color === b.color;
+  if (a.kind === "monogram" && b.kind === "monogram")
+    return a.text === b.text && a.color === b.color;
+  return false;
+}
 
 type Thread = EnvironmentThreadShell;
 type Request =
@@ -205,6 +238,7 @@ const pendingThreadsAtom = Atom.family((failed: readonly PendingThread[]) =>
 
 function ThreadGroupDialog({ request, close }: { request: Request; close: () => void }) {
   const gt = useGT();
+  const m = useMessages();
   const isTagMode = request.kind === "tag";
   const listedGroups = useAtomValue(
     request.kind === "add" ? searchableGroupsAtom : EMPTY_SEARCHABLE_GROUPS_ATOM,
@@ -233,6 +267,14 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
         ? (request.threads[0]?.group?.tag ?? "")
         : "",
   );
+  const [tagIcon, setTagIcon] = useState<ProjectIconOverride | null | undefined>(() =>
+    request.kind === "tag"
+      ? request.group.tagIcon
+      : request.kind === "add" && request.threads.length === 1
+        ? request.threads[0]?.group?.tagIcon
+        : undefined,
+  );
+  const [openIconPicker, setOpenIconPicker] = useState<"group" | "tag" | null>(null);
   // The heading may miss the icon when a filter hides the member that holds it.
   const [icon, setIcon] = useState<ThreadGroup["icon"] | null>(() =>
     request.kind === "rename"
@@ -287,21 +329,19 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
       }
     }
   }
-  const siblingTags =
-    request.kind === "tag"
-      ? [
-          ...new Set(
-            readThreadShells()
-              .filter(
-                (shell) =>
-                  shell.archivedAt === null &&
-                  shell.group?.id === request.group.id &&
-                  shell.group.tag,
-              )
-              .map((shell) => shell.group!.tag!),
-          ),
-        ]
-      : [];
+  const siblingTagSuggestions = (() => {
+    if (request.kind !== "tag") return [];
+    const seen = new Map<string, ProjectIconOverride | undefined>();
+    for (const shell of readThreadShells()) {
+      if (shell.archivedAt !== null || shell.group?.id !== request.group.id || !shell.group.tag) {
+        continue;
+      }
+      if (!seen.has(shell.group.tag)) {
+        seen.set(shell.group.tag, shell.group.tagIcon);
+      }
+    }
+    return [...seen.entries()].map(([label, suggestedIcon]) => ({ label, icon: suggestedIcon }));
+  })();
   // Only groups created by this dialog can be retried outside the list of offered groups.
   const namedGroup =
     groups.find((g) => g.lowercaseName === groupName?.toLowerCase())?.group ??
@@ -311,7 +351,10 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
 
   const apply = async (
     target: ThreadGroup | null,
-    opts?: { readonly applyTag?: string | null },
+    opts?: {
+      readonly applyTag?: string | null;
+      readonly applyTagIcon?: ProjectIconOverride | null | undefined;
+    },
   ) => {
     setBusy(true);
     // A rename or ungroup covers every member, including threads a filter or the archive hides.
@@ -337,8 +380,9 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
     const changes: GroupChange[] = targets.map((thread) => {
       if (target === null) return { thread, group: null };
       if (request.kind === "rename") {
-        // Preserve each member's personal tag and projectKey when renaming the group.
+        // Preserve each member's personal tag, tagIcon, and projectKey when renaming the group.
         const preservedTag = thread.group?.tag;
+        const preservedTagIcon = thread.group?.tagIcon;
         const preservedProjectKey = target.projectKey ?? thread.group?.projectKey;
         return {
           thread,
@@ -346,15 +390,18 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
             ...stripThreadGroupTag(target),
             ...(preservedProjectKey ? { projectKey: preservedProjectKey } : {}),
             ...(preservedTag ? { tag: preservedTag } : {}),
+            ...(preservedTagIcon ? { tagIcon: preservedTagIcon } : {}),
           },
         };
       }
       const nextTag = opts && "applyTag" in opts ? opts.applyTag : normalizedTag;
+      const nextTagIcon = opts && "applyTagIcon" in opts ? opts.applyTagIcon : tagIcon;
       return {
         thread,
         group: {
           ...stripThreadGroupTag(target),
           ...(nextTag ? { tag: nextTag } : {}),
+          ...(nextTagIcon ? { tagIcon: nextTagIcon } : {}),
         },
       };
     });
@@ -387,8 +434,9 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
     setBusy(false);
   };
 
+  const hasExistingTag = isTagMode && Boolean(request.group.tag || request.group.tagIcon);
   const title = isTagMode
-    ? request.group.tag
+    ? hasExistingTag
       ? gt`Edit thread tag`
       : gt`Set thread tag`
     : request.kind === "rename"
@@ -399,11 +447,15 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
   const submit = () => {
     if (busy) return;
     if (isTagMode) {
-      void apply(stripThreadGroupTag(request.group), { applyTag: normalizedTag });
+      if (tagIcon === null) return;
+      void apply(stripThreadGroupTag(request.group), {
+        applyTag: normalizedTag,
+        applyTagIcon: tagIcon,
+      });
       return;
     }
     if (removing) return void apply(null);
-    if (groupName === null || icon === null) return;
+    if (groupName === null || icon === null || tagIcon === null) return;
     const matchesSuggestedProject =
       suggestedProjectIdentity !== null &&
       groupName.toLowerCase() === suggestedProjectIdentity.projectName.toLowerCase();
@@ -418,10 +470,62 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
         : (namedGroup ?? {
             id: randomUUID(),
             name: groupName,
+            ...(icon ? { icon } : {}),
             ...(matchesSuggestedProject ? { projectKey: suggestedProjectIdentity.projectKey } : {}),
           }),
     );
   };
+  const renderTagIconQuickRow = () => (
+    <div className="flex flex-wrap items-center gap-1">
+      {TAG_ICON_PRESETS.map((preset) => {
+        const selected = isSameIconOverride(tagIcon, preset.icon);
+        const label = m(preset.label);
+        return (
+          <SharedTooltipTrigger
+            key={preset.icon.name}
+            render={
+              <button
+                type="button"
+                aria-label={label}
+                aria-pressed={selected}
+                onClick={() => setTagIcon(selected ? undefined : preset.icon)}
+                className={cn(
+                  "flex size-7 cursor-pointer items-center justify-center rounded-md border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                  selected
+                    ? "border-border bg-accent text-foreground"
+                    : "border-transparent bg-muted/40 text-muted-foreground hover:bg-accent hover:text-foreground",
+                )}
+              />
+            }
+            label={label}
+            side="top"
+          >
+            <ProjectIconGlyph icon={preset.icon} className="size-3.5" />
+          </SharedTooltipTrigger>
+        );
+      })}
+      <Button
+        type="button"
+        variant={openIconPicker === "tag" ? "secondary" : "outline"}
+        size="xs"
+        onClick={() => setOpenIconPicker((current) => (current === "tag" ? null : "tag"))}
+      >
+        <PaletteIcon className="size-3" />
+        <T>More icons</T>
+      </Button>
+      {tagIcon !== undefined ? (
+        <Button
+          type="button"
+          variant="ghost-muted"
+          size="icon-xs"
+          aria-label={gt`Remove icon`}
+          onClick={() => setTagIcon(undefined)}
+        >
+          <XIcon className="size-3" />
+        </Button>
+      ) : null}
+    </div>
+  );
   return (
     <Dialog
       open
@@ -429,7 +533,11 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
         if (!open && !busy) close();
       }}
     >
-      <DialogPopup className={request.kind === "rename" ? "sm:w-[34rem]" : "sm:max-w-md"}>
+      <DialogPopup
+        className={
+          request.kind === "rename" || openIconPicker !== null ? "sm:w-[34rem]" : "sm:max-w-md"
+        }
+      >
         <form
           className="flex min-h-0 flex-col"
           onSubmit={(event) => {
@@ -478,24 +586,86 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
               </Suspense>
             ) : isTagMode ? (
               <div className="flex flex-col gap-3">
-                <Input
-                  aria-label={gt`Thread tag`}
-                  autoFocus
-                  placeholder={gt`e.g. Backend, UI, Fix`}
-                  value={tagInput}
-                  maxLength={32}
-                  onChange={(event) => setTagInput(event.target.value)}
-                />
-                {siblingTags.length > 0 ? (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {siblingTags.map((suggestion) => (
+                <div className="flex items-center gap-2">
+                  <SharedTooltipTrigger
+                    render={
                       <button
-                        key={suggestion}
                         type="button"
-                        onClick={() => setTagInput(suggestion)}
-                        className="inline-flex cursor-pointer items-center rounded-full border border-border/70 bg-muted/60 px-2 py-0.5 text-2xs font-medium text-foreground/85 transition-colors hover:bg-accent"
+                        aria-label={gt`Choose tag icon`}
+                        aria-expanded={openIconPicker === "tag"}
+                        onClick={() =>
+                          setOpenIconPicker((current) => (current === "tag" ? null : "tag"))
+                        }
+                        className={cn(
+                          "flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-md border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                          openIconPicker === "tag"
+                            ? "border-border bg-accent text-foreground"
+                            : "border-input bg-background text-muted-foreground hover:bg-accent hover:text-foreground",
+                        )}
+                      />
+                    }
+                    label={<T>Tag icon</T>}
+                    side="top"
+                  >
+                    {tagIcon ? (
+                      <ProjectIconGlyph icon={tagIcon} className="size-4" />
+                    ) : (
+                      <TagIcon className="size-4" />
+                    )}
+                  </SharedTooltipTrigger>
+                  <Input
+                    aria-label={gt`Thread tag`}
+                    autoFocus
+                    placeholder={gt`e.g. Backend, UI, Fix`}
+                    value={tagInput}
+                    maxLength={32}
+                    onChange={(event) => setTagInput(event.target.value)}
+                  />
+                </div>
+                {normalizedTag || tagIcon ? (
+                  <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                    <span>
+                      <T>Preview</T>
+                    </span>
+                    <span className="inline-flex max-w-40 items-center gap-1 rounded-full border border-border/80 bg-muted/70 px-1.5 py-0.5 text-2xs font-medium text-foreground/90">
+                      {tagIcon ? (
+                        <ProjectIconGlyph icon={tagIcon} className="size-3 shrink-0" />
+                      ) : null}
+                      {normalizedTag ? (
+                        <span className="truncate" dir={textDirection(normalizedTag)}>
+                          {normalizedTag}
+                        </span>
+                      ) : null}
+                    </span>
+                  </div>
+                ) : null}
+                {renderTagIconQuickRow()}
+                {openIconPicker === "tag" ? (
+                  <Suspense fallback={<div className="h-72" />}>
+                    <InlineIconPicker
+                      fallbackName={normalizedTag ?? request.group.name}
+                      icon={tagIcon}
+                      onIconChange={setTagIcon}
+                      label={gt`Tag icon`}
+                    />
+                  </Suspense>
+                ) : null}
+                {siblingTagSuggestions.length > 0 ? (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {siblingTagSuggestions.map((suggestion) => (
+                      <button
+                        key={suggestion.label}
+                        type="button"
+                        onClick={() => {
+                          setTagInput(suggestion.label);
+                          if (suggestion.icon) setTagIcon(suggestion.icon);
+                        }}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-border/70 bg-muted/60 px-2 py-0.5 text-2xs font-medium text-foreground/85 transition-colors hover:bg-accent"
                       >
-                        {suggestion}
+                        {suggestion.icon ? (
+                          <ProjectIconGlyph icon={suggestion.icon} className="size-3 shrink-0" />
+                        ) : null}
+                        <span>{suggestion.label}</span>
                       </button>
                     ))}
                   </div>
@@ -503,28 +673,101 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
               </div>
             ) : removing ? null : (
               <div className="flex flex-col gap-3">
-                <Input
-                  aria-label={gt`Group name`}
-                  autoFocus
-                  placeholder={gt`Group name`}
-                  value={name}
-                  maxLength={80}
-                  onChange={(event) => {
-                    setHasEditedName(true);
-                    setName(event.target.value);
-                  }}
-                />
-                <div className="flex flex-col gap-1">
-                  <label className="text-xs font-medium text-muted-foreground">
-                    <T>Thread tag (optional)</T>
-                  </label>
+                <div className="flex items-center gap-2">
+                  <SharedTooltipTrigger
+                    render={
+                      <button
+                        type="button"
+                        aria-label={gt`Choose group icon`}
+                        aria-expanded={openIconPicker === "group"}
+                        onClick={() =>
+                          setOpenIconPicker((current) => (current === "group" ? null : "group"))
+                        }
+                        className={cn(
+                          "flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-md border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                          openIconPicker === "group"
+                            ? "border-border bg-accent text-foreground"
+                            : "border-input bg-background text-muted-foreground hover:bg-accent hover:text-foreground",
+                        )}
+                      />
+                    }
+                    label={<T>Group icon</T>}
+                    side="top"
+                  >
+                    <ThreadGroupIcon icon={icon ?? undefined} className="size-4" />
+                  </SharedTooltipTrigger>
                   <Input
-                    aria-label={gt`Thread tag (optional)`}
-                    placeholder={gt`e.g. Backend, UI, Cron`}
-                    value={tagInput}
-                    maxLength={32}
-                    onChange={(event) => setTagInput(event.target.value)}
+                    aria-label={gt`Group name`}
+                    autoFocus
+                    placeholder={gt`Group name`}
+                    value={name}
+                    maxLength={80}
+                    onChange={(event) => {
+                      setHasEditedName(true);
+                      setName(event.target.value);
+                    }}
                   />
+                </div>
+                {openIconPicker === "group" ? (
+                  <Suspense fallback={<div className="h-72" />}>
+                    <InlineIconPicker
+                      fallbackName={groupName ?? suggestedProjectIdentity?.projectName ?? "Group"}
+                      icon={icon}
+                      onIconChange={setIcon}
+                      label={gt`Group icon`}
+                    />
+                  </Suspense>
+                ) : null}
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-xs font-medium text-muted-foreground">
+                    <T>Thread tag & icon (optional)</T>
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <SharedTooltipTrigger
+                      render={
+                        <button
+                          type="button"
+                          aria-label={gt`Choose tag icon`}
+                          aria-expanded={openIconPicker === "tag"}
+                          onClick={() =>
+                            setOpenIconPicker((current) => (current === "tag" ? null : "tag"))
+                          }
+                          className={cn(
+                            "flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-md border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                            openIconPicker === "tag"
+                              ? "border-border bg-accent text-foreground"
+                              : "border-input bg-background text-muted-foreground hover:bg-accent hover:text-foreground",
+                          )}
+                        />
+                      }
+                      label={<T>Tag icon</T>}
+                      side="top"
+                    >
+                      {tagIcon ? (
+                        <ProjectIconGlyph icon={tagIcon} className="size-4" />
+                      ) : (
+                        <TagIcon className="size-4" />
+                      )}
+                    </SharedTooltipTrigger>
+                    <Input
+                      aria-label={gt`Thread tag (optional)`}
+                      placeholder={gt`e.g. Backend, UI, Cron`}
+                      value={tagInput}
+                      maxLength={32}
+                      onChange={(event) => setTagInput(event.target.value)}
+                    />
+                  </div>
+                  {renderTagIconQuickRow()}
+                  {openIconPicker === "tag" ? (
+                    <Suspense fallback={<div className="h-72" />}>
+                      <InlineIconPicker
+                        fallbackName={normalizedTag ?? groupName ?? "tag"}
+                        icon={tagIcon}
+                        onIconChange={setTagIcon}
+                        label={gt`Tag icon`}
+                      />
+                    </Suspense>
+                  ) : null}
                 </div>
               </div>
             )}
@@ -575,12 +818,17 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
             ) : null}
           </DialogPanel>
           <DialogFooter>
-            {isTagMode && request.group.tag ? (
+            {hasExistingTag ? (
               <Button
                 type="button"
                 variant="outline"
                 disabled={busy}
-                onClick={() => void apply(stripThreadGroupTag(request.group), { applyTag: null })}
+                onClick={() =>
+                  void apply(stripThreadGroupTag(request.group), {
+                    applyTag: null,
+                    applyTagIcon: null,
+                  })
+                }
                 className="mr-auto"
               >
                 <XIcon className="size-3.5" />
@@ -592,7 +840,13 @@ function ThreadGroupDialog({ request, close }: { request: Request; close: () => 
             </Button>
             <Button
               type="submit"
-              disabled={busy || (!removing && !isTagMode && (groupName === null || icon === null))}
+              disabled={
+                busy ||
+                (isTagMode && tagIcon === null) ||
+                (!removing &&
+                  !isTagMode &&
+                  (groupName === null || icon === null || tagIcon === null))
+              }
             >
               {removing
                 ? title

@@ -143,7 +143,7 @@ import {
   type SnoozePreset,
 } from "../Sidebar.snooze";
 import { useQuietThreadShell } from "../../state/entities";
-import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
+import { ProjectFavicon, ProjectIconGlyph, type ProjectFaviconProject } from "../ProjectFavicon";
 import { ProjectIdentityBadge } from "../ProjectIdentityBadge";
 import {
   resolveThreadProjectDisplay,
@@ -2367,7 +2367,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             )}
             {outline && shows("projectIcon") ? projectFavicon : null}
             {draftIndicator}
-            {outline && thread.group?.tag ? (
+            {outline && (thread.group?.tag || thread.group?.tagIcon) ? (
               props.onEditGroupTag && !props.preview ? (
                 <SharedTooltipTrigger
                   render={
@@ -2379,22 +2379,39 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         props.onEditGroupTag?.(thread);
                       }}
                       onPointerDown={handleActionPointerDown}
-                      className="inline-flex max-w-24 shrink-0 cursor-pointer items-center truncate rounded-full border border-sidebar-border/80 bg-muted/70 px-1.5 py-px text-3xs font-medium leading-tight text-sidebar-foreground/85 transition-colors hover:bg-sidebar-row-active hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                      dir={textDirection(thread.group.tag)}
+                      aria-label={
+                        thread.group.tag
+                          ? gt`Edit tag: ${{ tag: thread.group.tag }}`
+                          : gt`Edit tag & icon`
+                      }
+                      className={cn(
+                        "inline-flex max-w-28 shrink-0 cursor-pointer items-center gap-1 truncate rounded-full border border-sidebar-border/80 bg-muted/70 py-px text-3xs font-medium leading-tight text-sidebar-foreground/85 transition-colors hover:bg-sidebar-row-active hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                        thread.group.tag ? "px-1.5" : "px-1",
+                      )}
+                      dir={thread.group.tag ? textDirection(thread.group.tag) : undefined}
                     />
                   }
-                  label={<T>Edit tag</T>}
+                  label={<T>Edit tag & icon</T>}
                   side="top"
                 >
-                  <span className="truncate">{thread.group.tag}</span>
+                  {thread.group.tagIcon ? (
+                    <ProjectIconGlyph icon={thread.group.tagIcon} className="size-3 shrink-0" />
+                  ) : null}
+                  {thread.group.tag ? <span className="truncate">{thread.group.tag}</span> : null}
                 </SharedTooltipTrigger>
               ) : (
                 <span
                   data-slot="thread-group-tag"
-                  className="inline-flex max-w-24 shrink-0 items-center truncate rounded-full border border-sidebar-border/80 bg-muted/70 px-1.5 py-px text-3xs font-medium leading-tight text-sidebar-foreground/85"
-                  dir={textDirection(thread.group.tag)}
+                  className={cn(
+                    "inline-flex max-w-28 shrink-0 items-center gap-1 truncate rounded-full border border-sidebar-border/80 bg-muted/70 py-px text-3xs font-medium leading-tight text-sidebar-foreground/85",
+                    thread.group.tag ? "px-1.5" : "px-1",
+                  )}
+                  dir={thread.group.tag ? textDirection(thread.group.tag) : undefined}
                 >
-                  <span className="truncate">{thread.group.tag}</span>
+                  {thread.group.tagIcon ? (
+                    <ProjectIconGlyph icon={thread.group.tagIcon} className="size-3 shrink-0" />
+                  ) : null}
+                  {thread.group.tag ? <span className="truncate">{thread.group.tag}</span> : null}
                 </span>
               )
             ) : null}

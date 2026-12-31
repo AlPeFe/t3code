@@ -1,4 +1,5 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { sameThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -152,5 +153,36 @@ describe("project-scoped thread groups and per-thread tags", () => {
       identity,
     );
     expect(sorted.map((g) => g.id)).toEqual(["g-1", "g-2", "g-3"]);
+
+    expect(
+      stripThreadGroupTag({
+        id: "g-1",
+        name: "limes",
+        projectKey: "github.com/alpefe/limes",
+        tag: "UI",
+        tagIcon: { kind: "lucide", name: "sparkles", color: "violet" },
+      }),
+    ).toEqual({
+      id: "g-1",
+      name: "limes",
+      projectKey: "github.com/alpefe/limes",
+    });
+
+    expect(
+      sameThreadGroup(
+        {
+          id: "g-1",
+          name: "limes",
+          tag: "UI",
+          tagIcon: { kind: "lucide", name: "sparkles", color: "violet" },
+        },
+        {
+          id: "g-1",
+          name: "limes",
+          tag: "UI",
+          tagIcon: { kind: "lucide", name: "bug", color: "rose" },
+        },
+      ),
+    ).toBe(false);
   });
 });

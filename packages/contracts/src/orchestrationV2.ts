@@ -610,6 +610,8 @@ export const ThreadGroup = Schema.Struct({
   tag: Schema.optional(
     TrimmedNonEmptyString.check(Schema.isMaxLength(32), Schema.isPattern(/^[^\p{Cc}]+$/u)),
   ),
+  /** Optional per-thread icon displayed alongside or instead of the tag inside a group. */
+  tagIcon: Schema.optional(ProjectIconOverride),
 });
 export type ThreadGroup = typeof ThreadGroup.Type;
 
@@ -628,7 +630,8 @@ export const sameThreadGroup = (
   a?.name === b?.name &&
   iconKey(a?.icon) === iconKey(b?.icon) &&
   (a?.projectKey ?? undefined) === (b?.projectKey ?? undefined) &&
-  (a?.tag ?? undefined) === (b?.tag ?? undefined);
+  (a?.tag ?? undefined) === (b?.tag ?? undefined) &&
+  iconKey(a?.tagIcon) === iconKey(b?.tagIcon);
 
 /** A git or GitHub repository auto-detected from a session's worktree, folders or activity. */
 export const OrchestrationV2DetectedProject = Schema.Struct({
