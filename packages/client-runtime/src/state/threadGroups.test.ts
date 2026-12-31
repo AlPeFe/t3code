@@ -5,6 +5,7 @@ import {
   createListedThreadGroupsCache,
   createThreadGroupDestinationsCache,
   filterProjectMatchingGroups,
+  sortThreadGroupsForProject,
   resolveThreadProjectGroupIdentity,
   stripThreadGroupTag,
   threadGroupDestinations,
@@ -141,5 +142,15 @@ describe("project-scoped thread groups and per-thread tags", () => {
       identity,
     );
     expect(matched.map((g) => g.id)).toEqual(["g-1", "g-2"]);
+
+    const sorted = sortThreadGroupsForProject(
+      [
+        { id: "g-3", name: "t3code", projectKey: "github.com/alpefe/t3code" },
+        { id: "g-1", name: "limes", projectKey: "github.com/alpefe/limes" },
+        { id: "g-2", name: "limes" },
+      ],
+      identity,
+    );
+    expect(sorted.map((g) => g.id)).toEqual(["g-1", "g-2", "g-3"]);
   });
 });

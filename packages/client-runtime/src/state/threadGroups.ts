@@ -407,6 +407,30 @@ export function filterProjectMatchingGroups(
   });
 }
 
+/**
+ * Returns all groups sorted with project-matching groups first so existing groups remain
+ * reachable even when a thread's auto-detected project differs (e.g. scratch threads).
+ */
+export function sortThreadGroupsForProject(
+  groups: readonly ThreadGroup[],
+  identity: ThreadProjectGroupIdentity | null | undefined,
+): ThreadGroup[] {
+  if (!identity) return [...groups];
+  const targetKey = identity.projectKey.trim().toLowerCase();
+  const targetName = identity.projectName.trim().toLowerCase();
+  const matches = (group: ThreadGroup) =>
+    group.projectKey
+      ? group.projectKey.trim().toLowerCase() === targetKey
+      : group.name.trim().toLowerCase() === targetName;
+  const matching: ThreadGroup[] = [];
+  const other: ThreadGroup[] = [];
+  for (const group of groups) {
+    if (matches(group)) matching.push(group);
+    else other.push(group);
+  }
+  return [...matching, ...other];
+}
+
 function listedThreadGroups(threads: readonly Listed[]): ThreadGroup[] {
   // A member that joined from an older client may lack the icon or projectKey.
   return [...threadGroups(threads.filter((thread) => thread.archivedAt === null)).values()]

@@ -55,7 +55,6 @@ import {
 } from "@t3tools/client-runtime/state/thread-list";
 import { activeSortKeys, sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
 import {
-  filterProjectMatchingGroups,
   pinnedThreadsByGroup,
   resolveThreadProjectGroupIdentity,
   stripThreadGroupTag,
@@ -2773,8 +2772,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     // Between folders, only a drag within Pinned changes the list.
     if (projectFolders !== null && (listed !== "pinned" || target.section !== "pinned"))
       return null;
-    if (!activeReorderAllowed && listed === "active" && target.section === "active") return null;
     if (outline) {
+      if (!activeReorderAllowed && listed === "active" && target.section === "active") return null;
       const pinned = target.section === "pinned";
       const order = pinned ? target.pinnedOrder : target.activeOrder;
       const current = pinned ? pinnedKeys : activeKeys;
@@ -2837,17 +2836,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       rawTargetGroup === null || rawTargetGroup === undefined
         ? rawTargetGroup
         : stripThreadGroupTag(rawTargetGroup);
-    if (to && to.projectKey) {
-      const draggedIdentity = resolveThreadProjectGroupIdentity({
-        thread,
-        project: projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null,
-        projectDisplayName:
-          projectDisplayNameByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null,
-      });
-      if (filterProjectMatchingGroups([to], draggedIdentity).length === 0) {
-        return null;
-      }
-    }
     // A thread that comes back from Snoozed or Settled keeps its group wherever it lands.
     const group =
       to === undefined ||
@@ -2857,6 +2845,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       !readEnvironmentThreadGroupsEnabled(thread.environmentId)
         ? undefined
         : { from, to };
+    // Under automatic active sorting (lastUsed / newest), disallow manual reordering within Active
+    // while still allowing drag-to-group, drag-between-groups, and drag-out-to-ungroup.
+    if (!activeReorderAllowed && listed === "active" && target.section === "active") {
+      if (group === undefined) return null;
+      return { target, thread, source, group, plan: { kind: "none" as const } };
+    }
     if (plan.kind === "none") {
       // No plan also means the order could not be written. Only a drop that keeps the order and
       // leaves the group's first place alone can change the group with no key write.
@@ -4282,7 +4276,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               ? "compact"
                               : "card"
                             : "slim";
-                      const activeReorderDisabled = section === "active" && !activeReorderAllowed;
                       return (
                         <MemoSortableThreadRow
                           key={threadKey}
@@ -4291,8 +4284,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           sortableDisabled={
                             renamingThreadKey === threadKey ||
                             !draggableThreadKeys.has(threadKey) ||
-                            optimisticDrop !== null ||
-                            activeReorderDisabled
+                            optimisticDrop !== null
                           }
                           thread={thread}
                           variant={rowVariant}

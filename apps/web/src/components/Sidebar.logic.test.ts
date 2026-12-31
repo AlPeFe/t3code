@@ -717,6 +717,20 @@ describe("Working shelf (beta)", () => {
         });
       });
 
+      it("joins an expanded active group when an ungrouped thread is dragged up onto its heading", () => {
+        const activeWithGroup: readonly SidebarListItem[] = [
+          marker("pinned-divider"),
+          heading("G"),
+          member("g1", "G"),
+          row("loose", "active"),
+        ];
+        expect(resolveSidebarDropTarget(activeWithGroup, "loose", "heading:G")).toMatchObject({
+          section: "active",
+          group: "G",
+          activeOrder: ["loose", "g1"],
+        });
+      });
+
       it("moves a group as one block, past another group and never into it", () => {
         expect(resolveSidebarDropTarget(grouped, "heading:G", "s1")).toBeNull();
         expect(resolveSidebarDropTarget(grouped, "heading:G", "b")).toBeNull();
